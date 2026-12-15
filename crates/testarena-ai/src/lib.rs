@@ -5,12 +5,14 @@
 //! OpenAI-compatible, Ollama) live behind this trait so they can be swapped.
 
 pub mod anthropic;
+pub mod openai;
 pub mod prompt;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 pub use anthropic::AnthropicProvider;
+pub use openai::OpenAiProvider;
 
 /// A single browser action the agent can request. The set is deliberately
 /// small and fixed so page content can never make the agent run arbitrary code.
@@ -71,7 +73,9 @@ pub enum ModelError {
     Config(String),
 }
 
-/// Build a provider from a plan's `model` field, e.g. `anthropic/claude-sonnet-5-5`.
+/// Build a provider from a plan's `model` field, e.g. `anthropic/claude-sonnet-5-5`
+/// or `openai/gpt-5`. Everything after the first `/` is the model name, so
+/// names that contain slashes (common on OpenRouter) work.
 ///
 /// `env` looks up environment variables (pass `|k| std::env::var(k).ok()`); it is
 /// a parameter so this can be tested without touching the real environment.
@@ -102,8 +106,24 @@ pub fn provider_from_spec(
             }
             Ok(Box::new(p))
         }
+        "openai" => {
+            // A custom base URL usually means a local or self-hosted server,
+            // which often needs no key; api.openai.com always does.
+            let base_url = env("OPENAI_BASE_URL").filter(|u| !u.is_empty());
+            let key = env("OPENAI_API_KEY").filter(|k| !k.is_empty());
+            if key.is_none() && base_url.is_none() {
+                return Err(ModelError::Config(
+                    "set OPENAI_API_KEY to use OpenAI models, or OPENAI_BASE_URL for another OpenAI-compatible server".into(),
+                ));
+            }
+            let mut p = OpenAiProvider::new(key, model);
+            if let Some(url) = base_url {
+                p = p.with_base_url(url);
+            }
+            Ok(Box::new(p))
+        }
         other => Err(ModelError::Config(format!(
-            "unknown model provider `{other}` (supported: anthropic)"
+            "unknown model provider `{other}` (supported: anthropic, openai)"
         ))),
     }
 }
@@ -175,12 +195,28 @@ mod tests {
     }
 
     #[test]
+    fn builds_openai_provider_from_spec() {
+        let env = |k: &str| (k == "OPENAI_API_KEY").then(|| "test-key".to_string());
+        let p = provider_from_spec("openai/gpt-test", env).unwrap();
+        assert_eq!(p.name(), "openai/gpt-test");
+    }
+
+    #[test]
+    fn openai_compatible_server_needs_no_key() {
+        let env =
+            |k: &str| (k == "OPENAI_BASE_URL").then(|| "http://localhost:1234/v1".to_string());
+        let p = provider_from_spec("openai/meta-llama/llama-4", env).unwrap();
+        assert_eq!(p.name(), "openai/meta-llama/llama-4");
+    }
+
+    #[test]
     fn spec_errors_are_helpful() {
         let no_env = |_: &str| None;
         let err = |spec| provider_from_spec(spec, no_env).err().unwrap().to_string();
         assert!(err("claude").contains("provider/model"));
         assert!(err("anthropic/").contains("no model name"));
         assert!(err("anthropic/claude-test").contains("ANTHROPIC_API_KEY"));
+        assert!(err("openai/gpt-test").contains("OPENAI_API_KEY"));
         assert!(err("acme/model").contains("unknown model provider"));
     }
 

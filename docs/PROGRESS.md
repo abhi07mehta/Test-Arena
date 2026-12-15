@@ -13,7 +13,7 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 ## Phase 1: MVP v0.1
 
 - [x] Anthropic provider: prompt builder, decision parser, Messages API client
-- [ ] OpenAI-compatible provider (also covers many hosted and local servers)
+- [x] OpenAI-compatible provider (also covers many hosted and local servers)
 - [ ] Ollama provider (local models)
 - [ ] Element refs: sidecar tags interactive elements and returns a compact snapshot with refs (`e1`, `e2`…); `page.act` resolves refs
 - [ ] Wire the agent loop into `test-arena run`: provider from the plan's `model`, API key from env var, one goal after another
@@ -45,3 +45,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | --- | --- | --- |
 | 2026-12-15 | Phase 0 foundation | [db4e8ba](https://github.com/abhi07mehta/Test-Arena/commit/db4e8ba) |
 | 2026-12-15 | Anthropic provider | [#1](https://github.com/abhi07mehta/Test-Arena/pull/1) |
+| 2026-12-15 | OpenAI-compatible provider | [#2](https://github.com/abhi07mehta/Test-Arena/pull/2) |
