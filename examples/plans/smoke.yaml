@@ -1,0 +1,9 @@
+# A minimal Test-Arena plan. Run it with:
+#   test-arena run examples/plans/smoke.yaml
+name: Smoke test
+base_url: https://example.com
+browsers: [chromium, firefox]
+budget:
+  max_steps: 10
+goals:
+  - The home page loads and shows a heading

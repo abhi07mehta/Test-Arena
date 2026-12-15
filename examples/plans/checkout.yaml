@@ -1,0 +1,14 @@
+# Example of a full plan (the AI agent loop that executes goals lands in Phase 1).
+name: Checkout
+base_url: http://localhost:3000
+browsers: [chromium, firefox, webkit]
+model: anthropic/claude-sonnet
+budget:
+  max_steps: 40
+  max_cost_usd: 0.50
+# Secret names only. Values are stored in your OS keychain, never in this file.
+secrets: [TEST_USER_EMAIL, TEST_USER_PASSWORD]
+goals:
+  - Log in with the test account
+  - Add any item to the cart and complete checkout
+  - Confirm an order number is shown

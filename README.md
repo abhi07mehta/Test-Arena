@@ -1,0 +1,85 @@
+# Test-Arena
+
+**AI-driven, cross-browser testing that runs on your machine.**
+
+Give Test-Arena a URL and a goal in plain English. An AI agent tests your web app the way a human tester would — in Chromium, Firefox and WebKit at the same time — and hands back a bug report with evidence and a reusable Playwright test.
+
+> **Status: Phase 0 (foundation).** The workspace, plan format, agent loop and Playwright sidecar are in place. The AI providers and desktop app land in Phase 1. See the [roadmap](docs/PRD.md#roadmap).
+
+## Why Test-Arena
+
+- **Local-first.** Tests `localhost` and private staging apps. Nothing leaves your machine except calls to the model provider you choose.
+- **Bring your own model.** Claude, OpenAI-compatible APIs, or a fully local model through Ollama.
+- **Real multi-engine testing.** The same flow in Chromium, Firefox and WebKit, with the differences reported.
+- **Evidence, not opinions.** Every finding comes with steps, screenshots and console/network logs.
+- **No lock-in.** Plans are YAML in your repo; passing runs export as standard Playwright tests.
+- **Open source.** MIT OR Apache-2.0.
+
+## How it works
+
+```mermaid
+flowchart LR
+  you["Plan: URL + goals"] --> core["Rust core<br/>agent loop"]
+  core <--> ai["Model<br/>Claude / OpenAI / Ollama"]
+  core <--> side["Playwright sidecar"]
+  side --> b1[Chromium] & b2[Firefox] & b3[WebKit]
+  core --> report["Report + Playwright test"]
+```
+
+The agent repeats **observe → decide → act → verify** until the goal is met or its budget runs out. Read the full [architecture](docs/ARCHITECTURE.md).
+
+## Quick start
+
+Requirements: [Rust](https://rustup.rs) 1.80+, [Node.js](https://nodejs.org) 20+.
+
+```bash
+git clone https://github.com/abhi07mehta/Test-Arena.git
+cd Test-Arena
+
+# Build the Playwright sidecar and download browsers
+cd driver && npm install && npm run build && npm run browsers && cd ..
+
+# Check your setup
+cargo run -p testarena-cli -- doctor
+
+# Open a page in Chromium and Firefox (Phase 0 smoke run)
+cargo run -p testarena-cli -- run examples/plans/smoke.yaml
+```
+
+## Test plans
+
+```yaml
+name: Checkout
+base_url: http://localhost:3000
+browsers: [chromium, firefox, webkit]
+model: anthropic/claude-sonnet
+budget: { max_steps: 40, max_cost_usd: 0.50 }
+secrets: [TEST_USER_EMAIL, TEST_USER_PASSWORD]   # names only; values live in your OS keychain
+goals:
+  - Log in with the test account
+  - Add any item to the cart and complete checkout
+  - Confirm an order number is shown
+```
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `crates/testarena-core` | Plans, agent loop, run orchestration |
+| `crates/testarena-ai` | `ModelProvider` trait and providers |
+| `crates/testarena-driver` | `BrowserDriver` trait and sidecar JSON-RPC client |
+| `crates/testarena-cli` | The `test-arena` command |
+| `driver/` | Playwright sidecar (TypeScript) |
+| `apps/desktop/` | Tauri desktop app (Phase 1) |
+| `examples/plans/` | Sample plans |
+| `docs/` | [PRD](docs/PRD.md) and [architecture](docs/ARCHITECTURE.md) |
+
+## Contributing
+
+Contributions are very welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Good places to start are issues labelled `good first issue`.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Test-Arena by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

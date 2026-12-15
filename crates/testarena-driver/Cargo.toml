@@ -1,0 +1,18 @@
+[package]
+name = "testarena-driver"
+description = "Browser driver abstraction and Playwright sidecar client for Test-Arena"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+testarena-ai.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

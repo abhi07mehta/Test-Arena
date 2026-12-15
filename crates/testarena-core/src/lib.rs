@@ -1,0 +1,9 @@
+//! Test-Arena core: test plans, the agent loop and run results.
+//!
+//! See `docs/ARCHITECTURE.md` for how the pieces fit together.
+
+pub mod agent;
+pub mod plan;
+
+pub use agent::{run_goal, GoalResult, StepRecord};
+pub use plan::{Budget, Plan, PlanError};

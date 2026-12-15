@@ -1,0 +1,9 @@
+/target
+**/node_modules
+driver/dist
+.DS_Store
+*.log
+.env
+.env.*
+# Local run artifacts
+test-arena-runs/

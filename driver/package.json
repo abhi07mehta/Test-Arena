@@ -1,0 +1,24 @@
+{
+  "name": "@test-arena/driver",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Playwright sidecar for Test-Arena: drives Chromium, Firefox and WebKit over JSON-RPC on stdin/stdout",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "browsers": "playwright install chromium firefox webkit"
+  },
+  "dependencies": {
+    "playwright": "^1.50.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
