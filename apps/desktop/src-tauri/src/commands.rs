@@ -1,9 +1,12 @@
 //! Commands the UI calls. They use the same core as the CLI.
 //!
 //! The UI is trusted (it is bundled and the CSP only allows the app's own
-//! origin), but commands still check their inputs: paths opened with the OS
-//! must be a run's `report.html` or a run folder, and screenshots are read
-//! only from inside a run folder.
+//! origin), but the paths it passes back can come from files on disk (a
+//! plan folder's `history.db`, which a cloned repository could ship). So every
+//! command that takes a run folder checks that it really is one: a
+//! timestamp-named folder directly inside `test-arena-runs`, symlinks
+//! resolved. Screenshots must resolve inside it, and only a run folder or its
+//! `report.html` is ever handed to the OS to open.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
@@ -71,7 +74,7 @@ pub struct AppInfo {
     pub sidecar: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_plan(path: String) -> Result<PlanInfo, String> {
     let plan = Plan::load(Path::new(&path)).map_err(|e| e.to_string())?;
     let estimate = plan
@@ -121,7 +124,7 @@ pub async fn run_plan(
 }
 
 /// Recent runs of a plan, newest first, from the history next to it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_runs(path: String, limit: Option<u32>) -> Result<Vec<history::RunRow>, String> {
     let plan_path = Path::new(&path);
     let db = runs_dir(plan_path).join(history::DB_FILE);
@@ -135,44 +138,37 @@ pub fn list_runs(path: String, limit: Option<u32>) -> Result<Vec<history::RunRow
 }
 
 /// Reopen a finished run from its `report.json`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_run(run_dir: String) -> Result<RunOutcome, String> {
-    let dir = PathBuf::from(&run_dir);
+    let dir = run_folder(Path::new(&run_dir))?;
     let report = RunReport::read(&dir.join("report.json"))
         .map_err(|e| format!("cannot read the report in {run_dir}: {e}"))?;
     Ok(RunOutcome {
         report,
-        report_path: dir.join("report.html").to_string_lossy().into_owned(),
-        run_dir,
+        report_path: shown(&dir.join("report.html")),
+        run_dir: shown(&dir),
     })
 }
 
 /// A screenshot from a run folder as a `data:` URL.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_screenshot(run_dir: String, file: String) -> Result<String, String> {
-    let path = evidence_path(Path::new(&run_dir), &file)?;
+    let path = evidence_path(&run_folder(Path::new(&run_dir))?, &file)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {file}: {e}"))?;
     Ok(format!("data:image/png;base64,{}", base64(&bytes)))
 }
 
 /// Open a run's `report.html` in the default browser, or a run folder in
 /// the file manager.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_report(app: AppHandle, path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    let allowed = p.is_dir() && p.join("report.json").is_file()
-        || p.file_name().is_some_and(|f| f == "report.html") && p.is_file();
-    if !allowed {
-        return Err(format!(
-            "{path} is not a run folder or a report.html, so it is not opened"
-        ));
-    }
+    let target = openable(Path::new(&path))?;
     app.opener()
-        .open_path(path, None::<&str>)
+        .open_path(shown(&target), None::<&str>)
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn app_info(app: AppHandle) -> AppInfo {
     let mut roots: Vec<PathBuf> = app.path().resource_dir().ok().into_iter().collect();
     roots.extend(testarena_driver::default_sidecar_roots());
@@ -204,17 +200,72 @@ fn runs_dir(plan_path: &Path) -> PathBuf {
     plan_dir(plan_path).join("test-arena-runs")
 }
 
-/// `file` inside `run_dir`, if it is a plain relative path to an image.
+/// The canonical run folder, if `dir` is one: `<plan dir>/test-arena-runs/<timestamp>`
+/// with a `report.json`. Folder names are `YYYYMMDD-HHMMSS` with an optional `-N`,
+/// so an application bundle or any other folder that merely holds a
+/// `report.json` is refused.
+fn run_folder(dir: &Path) -> Result<PathBuf, String> {
+    let not_run = || format!("{} is not a Test-Arena run folder", dir.display());
+    let dir = dir.canonicalize().map_err(|_| not_run())?;
+    let name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(not_run)?;
+    let parent = dir
+        .parent()
+        .and_then(|p| p.file_name())
+        .ok_or_else(not_run)?;
+    let stamp = name.len() >= 15
+        && name.chars().all(|c| c.is_ascii_digit() || c == '-')
+        && name.as_bytes()[8] == b'-';
+    if !stamp || parent != "test-arena-runs" || !dir.join("report.json").is_file() {
+        return Err(not_run());
+    }
+    Ok(dir)
+}
+
+/// A canonical path as people (and the OS opener) expect it: Windows'
+/// `\\?\C:\...` verbatim prefix removed. Comparisons use the canonical form.
+fn shown(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        Some(rest) => format!(r"\\{}", &rest[4..]),
+        None => s.into_owned(),
+    }
+}
+
+/// What `open_report` may hand to the OS: a run folder, or the `report.html`
+/// directly inside one.
+fn openable(path: &Path) -> Result<PathBuf, String> {
+    if path.file_name().is_some_and(|f| f == "report.html") {
+        let parent = path.parent().ok_or("report.html has no folder")?;
+        let report = run_folder(parent)?.join("report.html");
+        if report.is_file() {
+            return Ok(report);
+        }
+        return Err(format!("{} does not exist", report.display()));
+    }
+    run_folder(path)
+}
+
+/// `file` inside `run_dir`, if it is a plain relative path to an image that
+/// resolves (symlinks included) inside the run folder.
 fn evidence_path(run_dir: &Path, file: &str) -> Result<PathBuf, String> {
     let rel = Path::new(file);
     let plain = rel.components().all(|c| matches!(c, Component::Normal(_)));
     let image = rel
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let outside = || format!("{file} is not a screenshot in the run folder");
     if !plain || !image {
-        return Err(format!("{file} is not a screenshot in the run folder"));
+        return Err(outside());
     }
-    Ok(run_dir.join(rel))
+    let path = run_dir.join(rel).canonicalize().map_err(|_| outside())?;
+    if !path.starts_with(run_dir) {
+        return Err(outside());
+    }
+    Ok(path)
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -307,11 +358,18 @@ async fn run(
         results,
     )
     .with_usage(model.usage(), plan.price_for(&model_name));
-    let db = runs.join(history::DB_FILE);
-    if let Err(e) = history::compare_and_record(&db, &mut report, &run_dir) {
-        eprintln!("warning: {e}; this run is not in the history");
-    }
-    report.write(&run_dir)?;
+    // History and report.html read and encode files: keep them off the async workers.
+    let report = {
+        let (db, run_dir) = (runs.join(history::DB_FILE), run_dir.clone());
+        tauri::async_runtime::spawn_blocking(move || -> std::io::Result<RunReport> {
+            if let Err(e) = history::compare_and_record(&db, &mut report, &run_dir) {
+                eprintln!("warning: {e}; this run is not in the history");
+            }
+            report.write(&run_dir)?;
+            Ok(report)
+        })
+        .await??
+    };
     Ok(RunOutcome {
         report,
         report_path: run_dir.join("report.html").to_string_lossy().into_owned(),
@@ -343,11 +401,24 @@ mod tests {
         assert!(load_plan("/no/such/plan.yaml".into()).is_err());
     }
 
+    /// `<tmp>/plan/test-arena-runs/20260101-000000/` with a report and one screenshot.
+    fn fake_run(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("ta-desktop-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let run = root.join("plan/test-arena-runs/20260101-000000");
+        std::fs::create_dir_all(run.join("chromium")).unwrap();
+        std::fs::write(run.join("report.json"), "{}").unwrap();
+        std::fs::write(run.join("report.html"), "<!doctype html>").unwrap();
+        std::fs::write(run.join("chromium/g01-s02.png"), [0u8; 4]).unwrap();
+        (root, run.canonicalize().unwrap())
+    }
+
     #[test]
     fn screenshots_must_stay_in_the_run_folder() {
-        let dir = Path::new("/runs/20260101-000000");
+        let (root, dir) = fake_run("shots");
+        std::fs::write(root.join("outside.png"), [0u8; 4]).unwrap();
         assert_eq!(
-            evidence_path(dir, "chromium/g01-s02.png").unwrap(),
+            evidence_path(&dir, "chromium/g01-s02.png").unwrap(),
             dir.join("chromium/g01-s02.png")
         );
         for bad in [
@@ -356,9 +427,57 @@ mod tests {
             "chromium/../../x.png",
             "chromium/trace.zip",
             "report.json",
+            "chromium/missing.png",
         ] {
-            assert!(evidence_path(dir, bad).is_err(), "{bad}");
+            assert!(evidence_path(&dir, bad).is_err(), "{bad}");
         }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("outside.png"), dir.join("chromium/link.png"))
+                .unwrap();
+            assert!(evidence_path(&dir, "chromium/link.png").is_err());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn shown_paths_drop_the_windows_verbatim_prefix() {
+        assert_eq!(shown(Path::new(r"\\?\C:\runs\x")), r"C:\runs\x");
+        assert_eq!(
+            shown(Path::new(r"\\?\UNC\server\share\x")),
+            r"\\server\share\x"
+        );
+        assert_eq!(shown(Path::new("/home/a/runs")), "/home/a/runs");
+    }
+
+    #[test]
+    fn only_real_run_folders_are_accepted() {
+        let (root, dir) = fake_run("folders");
+        assert_eq!(run_folder(&dir).unwrap(), dir);
+        // A folder that merely holds a report.json, e.g. an app bundle in a cloned repo.
+        let bundle = root.join("plan/test-arena-runs/Evil.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("report.json"), "{}").unwrap();
+        let stray = root.join("plan/20260101-000000");
+        std::fs::create_dir_all(&stray).unwrap();
+        std::fs::write(stray.join("report.json"), "{}").unwrap();
+        for bad in [bundle.clone(), stray, root.join("plan"), PathBuf::from("/")] {
+            assert!(run_folder(&bad).is_err(), "{}", bad.display());
+            assert!(
+                read_screenshot(bad.to_string_lossy().into(), "chromium/g01-s02.png".into())
+                    .is_err()
+            );
+            assert!(load_run(bad.to_string_lossy().into()).is_err());
+        }
+        assert_eq!(openable(&dir).unwrap(), dir);
+        assert_eq!(
+            openable(&dir.join("report.html")).unwrap(),
+            dir.join("report.html")
+        );
+        assert!(openable(&bundle).is_err());
+        assert!(openable(&bundle.join("report.html")).is_err());
+        assert!(openable(&dir.join("report.json")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

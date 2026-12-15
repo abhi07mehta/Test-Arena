@@ -328,7 +328,10 @@ impl RunReport {
                 Some(s) => format!("<span class=\"sev {0}\">{0}</span>", severity_label(s)),
                 None => format!("<span class=\"tag\">{}</span>", kind_label(r.kind)),
             };
-            let where_ = if r.seen.len() == self.browsers.len() && r.seen.len() > 1 {
+            let mut engines: Vec<Engine> = r.seen.iter().map(|(b, _, _)| b.engine).collect();
+            engines.sort_by_key(|e| e.to_string());
+            engines.dedup();
+            let where_ = if self.browsers.len() > 1 && engines.len() == self.browsers.len() {
                 let (b, gi, step) = r.seen[0];
                 format!(
                     "All browsers · <a href=\"#{}\">goal {}</a>, step {}",
@@ -483,16 +486,19 @@ impl<'a> Shots<'a> {
             return;
         };
         if size <= self.left {
-            if let Ok(png) = std::fs::read(&path) {
-                self.left -= png.len().min(self.left);
-                let _ = writeln!(
-                    h,
-                    "<details class=\"shot\"><summary>Screenshot</summary><img alt=\"Page before step {step}\" src=\"data:image/png;base64,{}\"></details>",
-                    base64(&png)
-                );
+            // An unreadable file is skipped, like a missing one; the budget is untouched.
+            let Ok(png) = std::fs::read(&path) else {
                 return;
-            }
+            };
+            self.left -= png.len().min(self.left);
+            let _ = writeln!(
+                h,
+                "<details class=\"shot\"><summary>Screenshot</summary><img alt=\"Page before step {step}\" src=\"data:image/png;base64,{}\"></details>",
+                base64(&png)
+            );
+            return;
         }
+        // Keep the order readable: once one is linked, the rest are too.
         self.left = 0;
         let href = rel.replace('\\', "/");
         let _ = writeln!(
@@ -701,6 +707,22 @@ mod tests {
         assert!(!h.contains("secret"));
         assert!(!h.contains("missing"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_finding_seen_twice_in_one_of_two_browsers_is_not_in_all_browsers() {
+        let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [Pay, Ship]\n").unwrap();
+        let mut chromium = browser(Engine::Chromium, "Total shows $0");
+        let again = chromium.goals[0].clone();
+        chromium.goals.push(again);
+        let mut firefox = browser(Engine::Firefox, "something else");
+        let other = firefox.goals[0].clone();
+        firefox.goals.push(other);
+        let html = RunReport::new(&plan, "m", "t".into(), 1.0, vec![chromium, firefox])
+            .to_html(Path::new("/nonexistent"));
+        let row = html.lines().find(|l| l.contains("Total shows $0")).unwrap();
+        assert!(!row.contains("All browsers"), "{row}");
+        assert!(row.contains("Chromium · <a href=\"#chromium-goal-2\">goal 2</a>"));
     }
 
     #[test]
