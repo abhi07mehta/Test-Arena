@@ -142,8 +142,8 @@ jobs:
       - name: Smoke test
         shell: bash
         run: |
-          native="$(ls -d dist/test-arena-*/ | head -1)"
-          cd "$native"
+          targets="${{ matrix.targets }}"
+          cd "dist/test-arena-$VERSION-${targets%% *}"
           ./test-arena --version
           ./test-arena doctor | tee doctor.txt
           grep -qE 'driver[/\\]dist[/\\]index\.js' doctor.txt
