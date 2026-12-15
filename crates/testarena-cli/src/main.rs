@@ -3,7 +3,9 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
-use testarena_core::{run_browser, BrowserResult, Plan, RunOptions};
+use std::sync::Arc;
+use testarena_core::{run_plan, BrowserResult, Plan, RunOptions};
+use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
 
 const EXAMPLE_PLAN: &str = include_str!("../../../examples/plans/smoke.yaml");
@@ -113,24 +115,22 @@ async fn run(
             script.display()
         );
     }
-    let driver = SidecarDriver::spawn(node, script)?;
+    let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, script)?);
     let opts = RunOptions {
         headless: !headed,
         viewport: Viewport::DESKTOP,
     };
 
+    let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
-        "Running \"{}\" with {} on {}",
+        "Running \"{}\" with {} on {} in {}",
         plan.name,
         model.name(),
-        plan.base_url
+        plan.base_url,
+        engines.join(", ")
     );
-    let mut results = Vec::new();
-    for engine in &plan.browsers {
-        let result = run_browser(&driver, model.as_ref(), &plan, *engine, opts).await;
-        print_browser(&result);
-        results.push(result);
-    }
+    let results = run_plan(driver, Arc::from(model), Arc::new(plan.clone()), opts).await;
+    print!("{}", summary(&plan, &results));
 
     let failed = results.iter().filter(|r| !r.passed()).count();
     if failed > 0 {
@@ -140,16 +140,84 @@ async fn run(
     Ok(())
 }
 
-fn print_browser(r: &BrowserResult) {
-    println!("\n{} ({} step(s))", r.engine, r.steps());
-    for g in &r.goals {
-        let verdict = format!("{:?}", g.verdict).to_uppercase();
-        println!("  {verdict:<7} {}", g.goal);
-        println!("          {}", g.reason);
+fn verdict_label(v: testarena_ai::Verdict) -> &'static str {
+    match v {
+        testarena_ai::Verdict::Pass => "PASS",
+        testarena_ai::Verdict::Fail => "FAIL",
+        testarena_ai::Verdict::Blocked => "BLOCKED",
     }
-    if let Some(e) = &r.error {
-        println!("  ERROR   {e}");
+}
+
+/// A goal-by-browser grid of verdicts, then the reasons for anything that
+/// did not pass.
+fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
+    use std::fmt::Write;
+    const MAX_GOAL: usize = 50;
+    let short = |g: &str| -> String {
+        if g.chars().count() > MAX_GOAL {
+            format!("{}…", g.chars().take(MAX_GOAL - 1).collect::<String>())
+        } else {
+            g.to_string()
+        }
+    };
+    let goal_width = plan
+        .goals
+        .iter()
+        .map(|g| short(g).chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("Goal".len());
+
+    let mut out = String::new();
+    let _ = write!(out, "\n{:<goal_width$}", "Goal");
+    for r in results {
+        let _ = write!(out, "  {:<9}", r.engine);
     }
+    out.push('\n');
+    for (i, goal) in plan.goals.iter().enumerate() {
+        let _ = write!(out, "{:<goal_width$}", short(goal));
+        for r in results {
+            let cell = match r.goals.get(i) {
+                Some(g) => verdict_label(g.verdict),
+                None => "ERROR",
+            };
+            let _ = write!(out, "  {cell:<9}");
+        }
+        out.push('\n');
+    }
+    let _ = write!(out, "{:<goal_width$}", "Steps");
+    for r in results {
+        let _ = write!(out, "  {:<9}", r.steps());
+    }
+    out.push('\n');
+
+    let mut details = String::new();
+    for r in results {
+        if let Some(e) = &r.error {
+            let _ = writeln!(details, "  {} error: {e}", r.engine);
+        }
+        for g in r
+            .goals
+            .iter()
+            .filter(|g| g.verdict != testarena_ai::Verdict::Pass)
+        {
+            let _ = writeln!(
+                details,
+                "  {} {} \"{}\": {}",
+                r.engine,
+                verdict_label(g.verdict),
+                g.goal,
+                g.reason
+            );
+        }
+    }
+    if !details.is_empty() {
+        out.push_str("\nDetails:\n");
+        out.push_str(&details);
+    }
+    out.lines()
+        .map(|l| l.trim_end().to_string() + "\n")
+        .collect()
 }
 
 fn doctor() -> Result<()> {
@@ -169,4 +237,62 @@ fn doctor() -> Result<()> {
         }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use testarena_ai::Verdict;
+    use testarena_core::GoalResult;
+    use testarena_driver::Engine;
+
+    #[test]
+    fn summary_shows_grid_and_reasons() {
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://x/\nbrowsers: [chromium, firefox]\ngoals: [Log in, Check out]",
+        )
+        .unwrap();
+        let results = vec![
+            BrowserResult {
+                engine: Engine::Chromium,
+                goals: vec![
+                    GoalResult::not_run("Log in", Verdict::Pass, "ok"),
+                    GoalResult::not_run("Check out", Verdict::Pass, "ok"),
+                ],
+                error: None,
+            },
+            BrowserResult {
+                engine: Engine::Firefox,
+                goals: vec![
+                    GoalResult::not_run("Log in", Verdict::Pass, "ok"),
+                    GoalResult::not_run("Check out", Verdict::Fail, "button does nothing"),
+                ],
+                error: None,
+            },
+        ];
+        let s = summary(&plan, &results);
+        assert!(s.contains("Goal       chromium   firefox\n"), "{s}");
+        assert!(s.contains("Check out  PASS       FAIL"), "{s}");
+        assert!(
+            s.contains("firefox FAIL \"Check out\": button does nothing"),
+            "{s}"
+        );
+        assert!(!s.contains("chromium PASS"), "{s}");
+    }
+
+    #[test]
+    fn summary_marks_missing_goals_as_errors() {
+        let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [a]").unwrap();
+        let results = vec![BrowserResult {
+            engine: Engine::Chromium,
+            goals: vec![],
+            error: Some("could not launch chromium".into()),
+        }];
+        let s = summary(&plan, &results);
+        assert!(s.contains("ERROR"), "{s}");
+        assert!(
+            s.contains("chromium error: could not launch chromium"),
+            "{s}"
+        );
+    }
 }

@@ -8,4 +8,4 @@ pub mod run;
 
 pub use agent::{run_goal, GoalResult, StepRecord};
 pub use plan::{Budget, Plan, PlanError};
-pub use run::{run_browser, BrowserResult, RunOptions};
+pub use run::{run_browser, run_plan, BrowserResult, RunOptions};
