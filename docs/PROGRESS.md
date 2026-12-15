@@ -47,8 +47,8 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 - [x] Dependency policy: `cargo deny` (licenses, RustSec advisories, sources); driver lockfile
 - [x] Hardened releases: SBOM, provenance attestations, checksums, signing hooks, Dependabot, changelog
 - [x] Distribution: install script, Homebrew formula, npm wrapper, desktop installers
-- [ ] Design system and spec (`docs/DESIGN.md`)
-- [ ] Desktop app redesign: app shell, live progress, run history, evidence viewer
+- [x] Design system and spec (`docs/DESIGN.md`)
+- [x] Desktop app redesign: app shell, live progress, run history, evidence viewer
 - [ ] HTML report redesign on the same design system
 - [ ] Skill-driven audit (security, accessibility, performance, code review) and fixes
 
@@ -93,3 +93,4 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 | 2026-12-15 | Video and traces | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
 | 2026-12-15 | agent-skills, local CI gate, cargo deny | [#18](https://github.com/abhi07mehta/Test-Arena/pull/18) |
 | 2026-12-15 | Hardened releases and distribution | [#19](https://github.com/abhi07mehta/Test-Arena/pull/19) |
+| 2026-12-15 | Design system and desktop app redesign | [#27](https://github.com/abhi07mehta/Test-Arena/pull/27) |

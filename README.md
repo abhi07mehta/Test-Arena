@@ -15,6 +15,8 @@ Give Test-Arena a URL and a goal in plain English. An AI agent tests your web ap
 - **No lock-in.** Plans are YAML in your repo; passing runs export as standard Playwright tests.
 - **Open source.** MIT OR Apache-2.0.
 
+![The Test-Arena desktop app showing results for three browsers](docs/images/app-results.png)
+
 ## How it works
 
 ```mermaid

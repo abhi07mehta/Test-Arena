@@ -193,13 +193,19 @@ test-arena/
 
 ## Build, CI and release
 
-Every pull request runs format, lint and tests on Linux, macOS and Windows; tagged releases build installers with `tauri-action`.
+Pull requests are gated locally with `scripts/ci-local.sh --report` (the same checks as Linux CI, from a clean
+checkout, plus `cargo deny` and a packaging test), which records the result on the PR. GitHub Actions runs Linux
+after every merge to `main`, the full Linux/macOS/Windows matrix nightly, and on PRs labelled `full-ci`.
 
 | Workflow | Trigger | Steps |
 | --- | --- | --- |
-| `ci.yml` | Push, pull request | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` on Linux, macOS and Windows; sidecar build and tests in Chromium and Firefox; desktop app UI build plus `fmt`/`clippy`/`test` of `apps/desktop/src-tauri` (its own Cargo workspace) on Linux |
-| `e2e.yml` | Push to main, pull request, nightly, manual | Start the demo shop, run `demo-app/plans/e2e.yaml` in Chromium and Firefox with a scripted model (`scripted/<file>`, no API key), check `report.json` against the expected verdicts and findings, upload the run folder |
-| `release.yml` (Phase 1) | Tag `v*` | Build CLI binaries and Tauri installers, attach to a GitHub Release |
+| `ci.yml` | Push to main, nightly, `full-ci` label, manual | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (Linux; macOS and Windows nightly); `cargo deny`; sidecar build and tests in Chromium, Firefox and WebKit; desktop UI build and Vitest tests plus `fmt`/`clippy`/`test` of `apps/desktop/src-tauri` (its own Cargo workspace) on Linux |
+| `e2e.yml` | Push to main, nightly, manual | Start the demo shop, run `demo-app/plans/e2e.yaml` in Chromium, Firefox and WebKit with a scripted model (`scripted/<file>`, no API key), check `report.json` against the expected verdicts and findings, upload the run folder |
+| `release.yml` | Tag `v*`, manual (dry run) | Version check, CLI archives for 5 targets, Tauri installers with the sidecar bundled, optional signing and notarization, SBOM, `SHA256SUMS`, provenance attestation, GitHub release; optional npm and Homebrew publishing (see `docs/RELEASING.md`) |
+
+**Live progress.** `RunOptions.progress` takes a `ProgressSink` that receives `browser_started`, `goal_started`,
+`step`, `goal_finished` and `browser_finished` events (serde-tagged with `type`). The desktop app forwards them to
+the UI as `run-progress` Tauri events; the CLI prints one line per finished goal to stderr.
 
 **Architecture decisions**
 

@@ -9,6 +9,61 @@ use std::sync::Arc;
 use testarena_ai::{ModelProvider, Verdict};
 use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
 
+/// Something that happened during a run, for live progress in the app.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Progress {
+    /// A browser was launched (or failed to launch: see `BrowserFinished`).
+    BrowserStarted { engine: Engine },
+    GoalStarted {
+        engine: Engine,
+        goal_index: usize,
+        goal: String,
+    },
+    /// One agent step finished.
+    Step {
+        engine: Engine,
+        goal_index: usize,
+        step: u32,
+        url: String,
+        title: String,
+        /// Relative to the run folder, like in the report.
+        screenshot: Option<String>,
+        /// What the agent did, in a few words.
+        summary: String,
+        ok: bool,
+    },
+    GoalFinished {
+        engine: Engine,
+        goal_index: usize,
+        verdict: Verdict,
+        reason: String,
+    },
+    BrowserFinished {
+        engine: Engine,
+        error: Option<String>,
+    },
+}
+
+/// Receives [`Progress`] events; called from the browsers' tasks.
+#[derive(Clone)]
+pub struct ProgressSink(pub Arc<dyn Fn(Progress) + Send + Sync>);
+
+impl ProgressSink {
+    pub fn new(f: impl Fn(Progress) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+    fn send(&self, event: Progress) {
+        (self.0)(event)
+    }
+}
+
+impl std::fmt::Debug for ProgressSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProgressSink")
+    }
+}
+
 /// Options that come from the command line or the app, not the plan.
 #[derive(Debug, Clone)]
 pub struct RunOptions {
@@ -21,6 +76,8 @@ pub struct RunOptions {
     /// Run folder for evidence. Each browser saves its screenshots in a
     /// sub-folder named after the engine. `None` saves nothing.
     pub artifacts: Option<PathBuf>,
+    /// Live progress events; `None` sends none.
+    pub progress: Option<ProgressSink>,
 }
 
 impl Default for RunOptions {
@@ -31,6 +88,7 @@ impl Default for RunOptions {
             video: false,
             trace: false,
             artifacts: None,
+            progress: None,
         }
     }
 }
@@ -82,6 +140,39 @@ pub async fn run_browser(
     opts: &RunOptions,
     secrets: &Secrets,
 ) -> BrowserResult {
+    let result = run_browser_inner(driver, model, plan, engine, opts, secrets).await;
+    if let Some(p) = &opts.progress {
+        p.send(Progress::BrowserFinished {
+            engine,
+            error: result.error.clone(),
+        });
+    }
+    result
+}
+
+async fn run_browser_inner(
+    driver: &dyn BrowserDriver,
+    model: &dyn ModelProvider,
+    plan: &Plan,
+    engine: Engine,
+    opts: &RunOptions,
+    secrets: &Secrets,
+) -> BrowserResult {
+    let progress = opts.progress.as_ref();
+    let send = |event: Progress| {
+        if let Some(p) = progress {
+            p.send(event);
+        }
+    };
+    let finished = |goal_index: usize, g: &GoalResult| {
+        send(Progress::GoalFinished {
+            engine,
+            goal_index,
+            verdict: g.verdict,
+            reason: g.reason.clone(),
+        })
+    };
+    send(Progress::BrowserStarted { engine });
     let scope = plan.scope();
     let evidence_dir = opts.artifacts.as_ref().and_then(|root| {
         let dir = root.join(engine.to_string());
@@ -154,6 +245,7 @@ pub async fn run_browser(
                     Verdict::Blocked,
                     "step budget spent on earlier goals",
                 ));
+                finished(goal_index, &result.goals[goal_index]);
                 continue;
             }
             if cost_limit.is_some_and(|l| l.reached(model.usage())) {
@@ -162,8 +254,26 @@ pub async fn run_browser(
                     Verdict::Blocked,
                     "cost budget spent on earlier goals",
                 ));
+                finished(goal_index, &result.goals[goal_index]);
                 continue;
             }
+            send(Progress::GoalStarted {
+                engine,
+                goal_index,
+                goal: goal.clone(),
+            });
+            let on_step = |s: &crate::agent::StepRecord| {
+                send(Progress::Step {
+                    engine,
+                    goal_index,
+                    step: s.index,
+                    url: s.url.clone(),
+                    title: s.title.clone(),
+                    screenshot: s.screenshot.clone(),
+                    summary: crate::report::describe(&s.decision),
+                    ok: s.ok,
+                })
+            };
             match run_goal(
                 driver,
                 model,
@@ -178,6 +288,7 @@ pub async fn run_browser(
                     explore,
                     cost_limit,
                     audited: audited.as_ref(),
+                    on_step: progress.map(|_| &on_step as &(dyn Fn(&_) + Send + Sync)),
                 },
             )
             .await
@@ -185,6 +296,7 @@ pub async fn run_browser(
                 Ok(g) => {
                     remaining = remaining.saturating_sub(g.steps.len() as u32);
                     result.goals.push(g);
+                    finished(goal_index, &result.goals[goal_index]);
                 }
                 Err(e) => {
                     // The model or the browser broke down; the rest cannot run.
@@ -194,17 +306,19 @@ pub async fn run_browser(
                         Verdict::Blocked,
                         &format!("run error: {e}"),
                     ));
+                    finished(goal_index, &result.goals[goal_index]);
                     break;
                 }
             }
         }
         // Goals skipped after a run error still get a row.
-        for goal in plan.goals.iter().skip(result.goals.len()) {
+        for (goal_index, goal) in plan.goals.iter().enumerate().skip(result.goals.len()) {
             result.goals.push(GoalResult::not_run(
                 goal,
                 Verdict::Blocked,
                 "not run after an earlier error",
             ));
+            finished(goal_index, &result.goals[goal_index]);
         }
     }
 
@@ -344,6 +458,74 @@ mod tests {
             driver.visited.lock().unwrap().as_slice(),
             ["http://localhost/"]
         );
+    }
+
+    #[tokio::test]
+    async fn sends_progress_for_goals_and_steps() {
+        let driver = FakeDriver::default();
+        // Goal 1 takes two steps; goal 2 gets no budget left and is blocked.
+        let model = ScriptedProvider::new([click(), finish(Verdict::Pass)]);
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let events = events.clone();
+            ProgressSink::new(move |e| events.lock().unwrap().push(e))
+        };
+        let opts = RunOptions {
+            progress: Some(sink),
+            ..RunOptions::default()
+        };
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(2, &["first", "second"]),
+            Engine::Webkit,
+            &opts,
+            &Secrets::default(),
+        )
+        .await;
+        assert_eq!(r.goals[1].verdict, Verdict::Blocked);
+        let events = events.lock().unwrap();
+        let kinds: Vec<String> = events
+            .iter()
+            .map(|e| match e {
+                Progress::BrowserStarted { .. } => "browser".into(),
+                Progress::GoalStarted { goal_index, .. } => format!("start {goal_index}"),
+                Progress::Step {
+                    goal_index, step, ..
+                } => format!("step {goal_index}.{step}"),
+                Progress::GoalFinished {
+                    goal_index,
+                    verdict,
+                    ..
+                } => format!("end {goal_index} {verdict:?}"),
+                Progress::BrowserFinished { error, .. } => format!("done {}", error.is_some()),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "browser",
+                "start 0",
+                "step 0.0",
+                "step 0.1",
+                "end 0 Pass",
+                "end 1 Blocked",
+                "done false"
+            ]
+        );
+        match &events[2] {
+            Progress::Step {
+                engine, summary, ..
+            } => {
+                assert_eq!(*engine, Engine::Webkit);
+                assert!(summary.starts_with("Click e1"), "{summary}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        // Events serialize with a `type` tag for the app.
+        let json = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(json["type"], "browser_started");
+        assert_eq!(json["engine"], "webkit");
     }
 
     #[tokio::test]
