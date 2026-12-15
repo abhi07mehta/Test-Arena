@@ -61,6 +61,15 @@ goals:
   - Confirm an order number is shown
 ```
 
+### Models
+
+`model` is `provider/model-name`. API keys come from environment variables, never from the plan.
+
+| Provider | Example | Environment |
+| --- | --- | --- |
+| Anthropic | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL` |
+| OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
+
 ## Repository layout
 
 | Path | What it is |
