@@ -28,11 +28,32 @@ flowchart LR
 
 The agent repeats **observe → decide → act → verify** until the goal is met or its budget runs out. Read the full [architecture](docs/ARCHITECTURE.md).
 
-## Quick start
+## Install
 
-**From a release:** download the archive for your platform from [Releases](https://github.com/abhi07mehta/Test-Arena/releases), unpack it and follow `INSTALL.txt` (Node.js 20+, then `npm install` and `npx playwright install` in its `driver` folder). The `test-arena` binary finds its driver next to itself.
+Test-Arena needs [Node.js](https://nodejs.org) 20+ for its browser driver. These channels go live with the first
+release (see [docs/RELEASING.md](docs/RELEASING.md)); until then, build from source.
 
-**From source:** requires [Rust](https://rustup.rs) 1.89+ and [Node.js](https://nodejs.org) 20+.
+```bash
+# macOS and Linux: verifies the checksum, installs browsers, links ~/.local/bin/test-arena
+curl -fsSL https://raw.githubusercontent.com/abhi07mehta/Test-Arena/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/abhi07mehta/Test-Arena/main/scripts/install.ps1 | iex
+
+# Homebrew (macOS, Linux)
+brew install abhi07mehta/test-arena/test-arena
+
+# npm (downloads and verifies the native release on first run)
+npx test-arena doctor
+```
+
+The **desktop app** installers (`.dmg`, `.msi`, `.AppImage`, `.deb`) and plain archives are on
+[Releases](https://github.com/abhi07mehta/Test-Arena/releases), with `SHA256SUMS`, an SPDX SBOM and build
+provenance (`gh attestation verify <file> --repo abhi07mehta/Test-Arena`).
+
+## Build from source
+
+Requires [Rust](https://rustup.rs) 1.89+ and [Node.js](https://nodejs.org) 20+.
 
 ```bash
 git clone https://github.com/abhi07mehta/Test-Arena.git

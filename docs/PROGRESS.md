@@ -45,8 +45,8 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 - [x] Vendor addyosmani/agent-skills into `.claude/` (pinned, MIT) and adopt them in `CLAUDE.md`
 - [x] Local CI gate (`scripts/ci-local.sh --report` posts a `local-ci` status); GitHub CI on main/nightly/label only
 - [x] Dependency policy: `cargo deny` (licenses, RustSec advisories, sources); driver lockfile
-- [ ] Hardened releases: SBOM, provenance attestations, checksums, signing hooks, Dependabot, changelog
-- [ ] Distribution: install script, Homebrew formula, npm wrapper, desktop installers
+- [x] Hardened releases: SBOM, provenance attestations, checksums, signing hooks, Dependabot, changelog
+- [x] Distribution: install script, Homebrew formula, npm wrapper, desktop installers
 - [ ] Design system and spec (`docs/DESIGN.md`)
 - [ ] Desktop app redesign: app shell, live progress, run history, evidence viewer
 - [ ] HTML report redesign on the same design system
@@ -57,6 +57,13 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 - **Phase gates need real model runs.** The PRD gates (8 of 10 planted bugs found, 9 of 10 stable verdicts) can only be measured with a real model. CI and these sessions have no API key and must not spend money. Which model and budget should be used? A suggestion: run `demo-app/plans/explore.yaml` 10 times with `anthropic/claude-sonnet-5-5` and `budget.max_cost_usd`, then score the reports against `demo-app/BUGS.md`.
 - **Low temperature (PRD risk table).** Current Claude models reject `temperature`, so the Anthropic provider no longer sends it. Stability has to come from the prompt, the fixed action set and evidence-backed verdicts. Is that acceptable, or should the gate include a repeat-on-fail option?
 - **axe-core is MPL-2.0.** It is installed as an unmodified npm dependency of the sidecar, which the MPL allows alongside MIT/Apache code. Confirm that this is fine for releases.
+
+- **Release accounts and secrets.** Signing and publishing steps are ready but skip themselves until the secrets in
+  `docs/RELEASING.md` exist: an Apple Developer ID (99 USD/year) for macOS signing and notarization, a Windows
+  code-signing certificate, an npm token for the `test-arena` package (the name is free today), and a
+  `abhi07mehta/homebrew-test-arena` tap repo with a token. Which of these do you want?
+- **First release tag.** Everything is in place for `scripts/release.sh 0.1.0-rc.1`. Say when you want the first
+  (pre-)release cut.
 
 ## Log
 
@@ -84,4 +91,5 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 | 2026-12-15 | Playwright test export | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
 | 2026-12-15 | Run history | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
 | 2026-12-15 | Video and traces | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
-| 2026-12-15 | agent-skills, local CI gate, cargo deny | (this PR) |
+| 2026-12-15 | agent-skills, local CI gate, cargo deny | [#18](https://github.com/abhi07mehta/Test-Arena/pull/18) |
+| 2026-12-15 | Hardened releases and distribution | (this PR) |
