@@ -13,7 +13,7 @@
 //! several browsers in parallel. Elements may be refs or Playwright selectors
 //! (`role=button[name="Go"]`), since refs are not known in advance.
 
-use crate::{AgentContext, AgentDecision, ModelError, ModelProvider, Verdict};
+use crate::{AgentContext, AgentDecision, ModelError, ModelProvider, Usage, UsageMeter, Verdict};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -27,6 +27,8 @@ pub struct Script {
 pub struct ScriptFileProvider {
     name: String,
     script: Script,
+    /// Counts calls; scripts use no tokens.
+    meter: UsageMeter,
 }
 
 impl ScriptFileProvider {
@@ -43,6 +45,7 @@ impl ScriptFileProvider {
         Ok(Self {
             name: name.to_string(),
             script,
+            meter: UsageMeter::default(),
         })
     }
 }
@@ -66,6 +69,7 @@ impl ModelProvider for ScriptFileProvider {
     }
 
     async fn next_decision(&self, ctx: &AgentContext) -> Result<AgentDecision, ModelError> {
+        self.meter.record(0, 0);
         let Some(steps) = self.script.goals.get(&ctx.goal) else {
             return Ok(AgentDecision::Finish {
                 verdict: Verdict::Blocked,
@@ -79,6 +83,10 @@ impl ModelProvider for ScriptFileProvider {
                 verdict: Verdict::Blocked,
                 reason: "script exhausted".into(),
             }))
+    }
+
+    fn usage(&self) -> Usage {
+        self.meter.total()
     }
 }
 

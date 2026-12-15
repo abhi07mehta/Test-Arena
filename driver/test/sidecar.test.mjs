@@ -150,3 +150,24 @@ for (const engine of engines) {
     }
   });
 }
+
+for (const engine of engines) {
+  test(`${engine}: a phone viewport is small and has touch`, async () => {
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", {
+        engine,
+        headless: true,
+        viewport: { width: 390, height: 844, mobile: true },
+      });
+      const page = `<!doctype html><meta name=viewport content="width=device-width">
+<script>document.title = innerWidth + " " + ("ontouchstart" in window)</script>`;
+      await call("page.goto", { sessionId, url: "data:text/html," + encodeURIComponent(page) });
+      const obs = await call("page.observe", { sessionId });
+      assert.equal(obs.title, "390 true");
+      await call("session.close", { sessionId });
+    } finally {
+      stop();
+    }
+  });
+}

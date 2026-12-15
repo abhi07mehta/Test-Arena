@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
 import { isAllowedNavigation } from "./scope.js";
+import { pageOptions } from "./viewport.js";
 
 type Engine = "chromium" | "firefox" | "webkit";
 
@@ -45,7 +46,7 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     const engine = engines[p.engine as Engine];
     if (!engine) throw new Error(`unknown engine ${p.engine}`);
     const browser = await engine.launch({ headless: p.headless ?? true });
-    const page = await browser.newPage({ viewport: p.viewport ?? { width: 1280, height: 800 } });
+    const page = await browser.newPage(pageOptions(p.engine as Engine, p.viewport));
     const events: Session["events"] = [];
     page.on("console", (m) => {
       if (m.type() === "error") events.push({ kind: "console", message: m.text() });

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use testarena_core::{keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport};
-use testarena_driver::{BrowserDriver, SidecarDriver, Viewport};
+use testarena_driver::{BrowserDriver, SidecarDriver};
 
 /// What a finished run hands back to the UI.
 #[derive(Serialize)]
@@ -64,19 +64,22 @@ async fn run(
         "could not find the browser sidecar (driver/dist/index.js); build it with `cd driver && npm install && npm run build`, or set TESTARENA_DRIVER",
     )?;
     let node = std::env::var("TESTARENA_NODE").unwrap_or_else(|_| "node".into());
+    // Refuse a cost cap that cannot be checked before starting anything.
+    plan.cost_limit(model.name())?;
     let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(&node, &script)?);
 
     let started = std::time::SystemTime::now();
     let run_dir = rundir::create_run_dir(&plan_dir.join("test-arena-runs"), started)?;
     let opts = RunOptions {
         headless: !headed,
-        viewport: Viewport::DESKTOP,
+        viewport: None,
         artifacts: Some(run_dir.clone()),
     };
     let model_name = model.name().to_string();
+    let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_core(
         driver,
-        Arc::from(model),
+        model.clone(),
         Arc::new(plan.clone()),
         opts,
         Arc::new(secrets),
@@ -88,7 +91,8 @@ async fn run(
         rundir::iso8601(started),
         started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
         results,
-    );
+    )
+    .with_usage(model.usage(), plan.price_for(&model_name));
     report.write(&run_dir)?;
     Ok(RunOutcome {
         report,

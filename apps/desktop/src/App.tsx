@@ -170,6 +170,12 @@ function Results({ outcome }: { outcome: RunOutcome }) {
           {report.passed ? "All goals passed" : "Some goals did not pass"}
         </span>
         <span className="muted">{Math.round(report.duration_secs)} s</span>
+        <span
+          className="muted"
+          title={`${report.usage.input_tokens} input / ${report.usage.output_tokens} output tokens`}
+        >
+          {report.usage.calls} model call(s){costLabel(report.cost_usd)}
+        </span>
         <button type="button" onClick={() => invoke("open_report", { path: report_path })}>
           Open full report
         </button>
@@ -235,4 +241,11 @@ function Results({ outcome }: { outcome: RunOutcome }) {
       )}
     </section>
   );
+}
+
+/** " · ≈ $0.12", or nothing when the model has no known price. */
+function costLabel(cost: number | null): string {
+  if (cost === null) return "";
+  if (cost > 0 && cost < 0.01) return " · < $0.01";
+  return ` · ≈ $${cost.toFixed(2)}`;
 }

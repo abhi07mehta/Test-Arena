@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use testarena_core::{keychain, rundir};
-use testarena_core::{run_plan, BrowserResult, Plan, RunOptions, RunReport};
+use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
 
@@ -44,6 +44,9 @@ enum Command {
         /// Show the browser windows.
         #[arg(long)]
         headed: bool,
+        /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
+        #[arg(long, value_parser = Viewport::parse)]
+        viewport: Option<Viewport>,
         /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
         #[arg(long)]
         model: Option<String>,
@@ -105,11 +108,23 @@ async fn main() -> Result<()> {
         Command::Run {
             plan,
             headed,
+            viewport,
             model,
             out,
             driver,
             node,
-        } => run(&plan, headed, model.as_deref(), &out, driver, &node).await,
+        } => {
+            run(
+                &plan,
+                headed,
+                viewport,
+                model.as_deref(),
+                &out,
+                driver,
+                &node,
+            )
+            .await
+        }
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -152,6 +167,7 @@ fn init(path: &Path) -> Result<()> {
 async fn run(
     plan_path: &Path,
     headed: bool,
+    viewport: Option<Viewport>,
     model_override: Option<&str>,
     out: &Path,
     script: Option<PathBuf>,
@@ -167,6 +183,9 @@ async fn run(
     let model = testarena_ai::provider_from_spec(spec, |k| {
         keychain::credential(k, env, &keychain::Keychain)
     })?;
+    let model_name = &model.name().to_string();
+    // Fail before launching anything when a cost cap cannot be checked.
+    let cost_limit = plan.cost_limit(model_name).map_err(anyhow::Error::msg)?;
     let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
     let script = match script {
         Some(path) if path.is_file() => path,
@@ -179,22 +198,23 @@ async fn run(
     let run_dir = rundir::create_run_dir(out, started)?;
     let opts = RunOptions {
         headless: !headed,
-        viewport: Viewport::DESKTOP,
+        viewport,
         artifacts: Some(run_dir.clone()),
     };
 
-    let model_name = &model.name().to_string();
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
-        "Running \"{}\" with {} on {} in {}",
+        "Running \"{}\" with {} on {} in {} at {}",
         plan.name,
         model_name,
         plan.base_url,
-        engines.join(", ")
+        engines.join(", "),
+        viewport.unwrap_or(plan.viewport)
     );
+    let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
         driver,
-        Arc::from(model),
+        model.clone(),
         Arc::new(plan.clone()),
         opts,
         Arc::new(secrets),
@@ -208,7 +228,17 @@ async fn run(
         rundir::iso8601(started),
         started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
         results,
-    );
+    )
+    .with_usage(model.usage(), plan.price_for(model_name));
+    println!("\nModel use: {}", usage_line(report.usage, report.cost_usd));
+    if let Some(limit) = cost_limit {
+        if limit.reached(report.usage) {
+            println!(
+                "Stopped calling the model near the cost budget of ${:.2}.",
+                limit.max_usd
+            );
+        }
+    }
     match report.write(&run_dir) {
         Ok(()) => println!("\nReport: {}", run_dir.join("report.html").display()),
         Err(e) => eprintln!("\ncould not write the report to {}: {e}", run_dir.display()),
@@ -341,6 +371,7 @@ mod tests {
         let results = vec![
             BrowserResult {
                 engine: Engine::Chromium,
+                viewport: Viewport::DESKTOP,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult {
@@ -357,6 +388,7 @@ mod tests {
             },
             BrowserResult {
                 engine: Engine::Firefox,
+                viewport: Viewport::DESKTOP,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult::not_run("Check out", Verdict::Fail, "button does nothing"),
@@ -383,6 +415,7 @@ mod tests {
         let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [a]").unwrap();
         let results = vec![BrowserResult {
             engine: Engine::Chromium,
+            viewport: Viewport::DESKTOP,
             goals: vec![],
             error: Some("could not launch chromium".into()),
         }];

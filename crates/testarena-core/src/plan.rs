@@ -3,7 +3,8 @@
 use crate::scope::{origin_of, Scope};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use testarena_driver::Engine;
+use testarena_ai::{known_price, Price, Usage};
+use testarena_driver::{Engine, Viewport};
 
 /// A test plan: where to test, in which browsers, and what to achieve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -15,6 +16,10 @@ pub struct Plan {
     /// Model to use, as `provider/model`, e.g. `anthropic/claude-sonnet` or `ollama/qwen3`.
     #[serde(default)]
     pub model: Option<String>,
+    /// `desktop` (default), `tablet`, `phone`, `WIDTHxHEIGHT`, or
+    /// `{ width, height, mobile }`.
+    #[serde(default = "default_viewport", deserialize_with = "viewport_setting")]
+    pub viewport: Viewport,
     #[serde(default)]
     pub budget: Budget,
     /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
@@ -50,8 +55,38 @@ pub const DEFAULT_EXPLORE_GOAL: &str =
 pub struct Budget {
     #[serde(default = "default_max_steps")]
     pub max_steps: u32,
+    /// Stop calling the model once the estimated spend reaches this many
+    /// US dollars, across all browsers.
     #[serde(default)]
     pub max_cost_usd: Option<f64>,
+    /// Model price in USD per million tokens, for models without a built-in
+    /// price or when list prices change.
+    #[serde(default)]
+    pub price: Option<Price>,
+}
+
+/// A spending cap with the price used to check it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CostLimit {
+    pub price: Price,
+    pub max_usd: f64,
+    /// Browsers calling the model at the same time.
+    pub parallel: u32,
+}
+
+impl CostLimit {
+    /// True when one more call from every browser, at the average cost per
+    /// call so far, would reach the cap. Stopping early this way keeps runs
+    /// under the cap unless a call costs far more than the average.
+    pub fn reached(&self, usage: Usage) -> bool {
+        let spent = self.price.cost(usage);
+        let average = if usage.calls == 0 {
+            0.0
+        } else {
+            spent / usage.calls as f64
+        };
+        spent + average * f64::from(self.parallel.max(1)) >= self.max_usd
+    }
 }
 
 impl Default for Budget {
@@ -59,12 +94,30 @@ impl Default for Budget {
         Self {
             max_steps: default_max_steps(),
             max_cost_usd: None,
+            price: None,
         }
     }
 }
 
 fn default_browsers() -> Vec<Engine> {
     vec![Engine::Chromium]
+}
+
+fn default_viewport() -> Viewport {
+    Viewport::DESKTOP
+}
+
+fn viewport_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Viewport, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Setting {
+        Name(String),
+        Size(Viewport),
+    }
+    match Setting::deserialize(d)? {
+        Setting::Name(name) => Viewport::parse(&name).map_err(serde::de::Error::custom),
+        Setting::Size(v) => Ok(v),
+    }
 }
 
 fn default_max_steps() -> u32 {
@@ -146,18 +199,165 @@ impl Plan {
                 "secret name `{bad}` must use only letters, digits and _, and not start with a digit"
             )));
         }
+        if let Some(bad) = self
+            .secrets
+            .iter()
+            .find(|n| testarena_ai::PROVIDER_SETTINGS.contains(&n.as_str()))
+        {
+            return Err(PlanError::Invalid(format!(
+                "`{bad}` is a model provider setting, not a test secret; plans cannot use it"
+            )));
+        }
         if self.budget.max_steps == 0 {
             return Err(PlanError::Invalid(
                 "budget.max_steps must be at least 1".into(),
             ));
         }
+        if !(200..=7680).contains(&self.viewport.width)
+            || !(200..=4320).contains(&self.viewport.height)
+        {
+            return Err(PlanError::Invalid(
+                "viewport must be 200 to 7680 wide and 200 to 4320 high".into(),
+            ));
+        }
+        if let Some(max) = self.budget.max_cost_usd {
+            if !(max.is_finite() && max > 0.0) {
+                return Err(PlanError::Invalid(
+                    "budget.max_cost_usd must be a positive number".into(),
+                ));
+            }
+        }
+        if let Some(p) = self.budget.price {
+            let ok = |x: f64| x.is_finite() && x >= 0.0;
+            if !(ok(p.input_per_mtok) && ok(p.output_per_mtok)) {
+                return Err(PlanError::Invalid(
+                    "budget.price values must be zero or more".into(),
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Price of `model` (`provider/model`): the plan's `budget.price`, else
+    /// the built-in list price, else `None`.
+    pub fn price_for(&self, model: &str) -> Option<Price> {
+        self.budget.price.or_else(|| known_price(model))
+    }
+
+    /// The spending cap for `model`, if the plan sets one. Fails when there
+    /// is a cap but no way to price the model.
+    pub fn cost_limit(&self, model: &str) -> Result<Option<CostLimit>, String> {
+        let Some(max_usd) = self.budget.max_cost_usd else {
+            return Ok(None);
+        };
+        match self.price_for(model) {
+            Some(price) => Ok(Some(CostLimit {
+                price,
+                max_usd,
+                parallel: self.browsers.len() as u32,
+            })),
+            None => Err(format!(
+                "budget.max_cost_usd is set but there is no built-in price for `{model}`; \
+                 add budget.price: {{ input_per_mtok: …, output_per_mtok: … }} to the plan"
+            )),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_settings() {
+        let parse = |v: &str| {
+            Plan::from_yaml(&format!(
+                "name: t\nbase_url: http://localhost/\n{v}goals: [x]\n"
+            ))
+            .map(|p| p.viewport)
+        };
+        assert_eq!(parse("").unwrap(), Viewport::DESKTOP);
+        assert_eq!(parse("viewport: phone\n").unwrap(), Viewport::PHONE);
+        assert_eq!(parse("viewport: 1440x900\n").unwrap().width, 1440);
+        let custom = parse("viewport: { width: 360, height: 740, mobile: true }\n").unwrap();
+        assert!(custom.mobile && custom.width == 360);
+        assert!(parse("viewport: watch\n").is_err());
+        assert!(parse("viewport: { width: 50, height: 740 }\n").is_err());
+    }
+
+    #[test]
+    fn cost_limits() {
+        let mut plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nbudget: { max_cost_usd: 0.5 }\ngoals: [x]\n",
+        )
+        .unwrap();
+        let limit = plan
+            .cost_limit("anthropic/claude-sonnet-5-5")
+            .unwrap()
+            .unwrap();
+        assert_eq!(limit.price.input_per_mtok, 2.0);
+        assert_eq!(limit.parallel, 1);
+        // $0.10 over 2 calls: the next ($0.05) still fits under $0.50.
+        assert!(!limit.reached(Usage {
+            calls: 2,
+            input_tokens: 50_000,
+            output_tokens: 0
+        }));
+        // $0.40 over 2 calls: the next ($0.20) would cross it.
+        assert!(limit.reached(Usage {
+            calls: 2,
+            input_tokens: 200_000,
+            output_tokens: 0
+        }));
+        // Before the first call nothing is known; only a zero cap stops.
+        assert!(!limit.reached(Usage::default()));
+        // Three browsers reserve three calls.
+        let three = CostLimit {
+            parallel: 3,
+            ..limit
+        };
+        assert!(three.reached(Usage {
+            calls: 2,
+            input_tokens: 100_000,
+            output_tokens: 0
+        }));
+        assert!(plan
+            .cost_limit("openai/some-model")
+            .unwrap_err()
+            .contains("budget.price"));
+
+        plan.budget.price = Some(Price {
+            input_per_mtok: 1.0,
+            output_per_mtok: 1.0,
+        });
+        assert!(plan.cost_limit("openai/some-model").unwrap().is_some());
+        plan.budget.max_cost_usd = None;
+        assert_eq!(plan.cost_limit("openai/some-model"), Ok(None));
+    }
+
+    #[test]
+    fn rejects_provider_settings_as_secrets() {
+        let yaml =
+            "name: t\nbase_url: http://localhost/\nsecrets: [USER, OPENAI_API_KEY]\ngoals: [x]\n";
+        let err = Plan::from_yaml(yaml).unwrap_err().to_string();
+        assert!(
+            err.contains("`OPENAI_API_KEY` is a model provider setting"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_cost_settings() {
+        for budget in [
+            "{ max_cost_usd: 0 }",
+            "{ max_cost_usd: -1 }",
+            "{ price: { input_per_mtok: -1, output_per_mtok: 1 } }",
+        ] {
+            let yaml =
+                format!("name: t\nbase_url: http://localhost/\nbudget: {budget}\ngoals: [x]\n");
+            assert!(Plan::from_yaml(&yaml).is_err(), "{budget}");
+        }
+    }
 
     const EXAMPLE: &str = r#"
 name: Checkout

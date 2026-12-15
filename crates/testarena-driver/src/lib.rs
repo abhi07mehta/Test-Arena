@@ -43,17 +43,77 @@ pub struct LaunchOptions {
     pub allowed_origins: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+/// Page size in CSS pixels. `mobile` turns on touch events and, where the
+/// engine supports it (not Firefox), the mobile meta-viewport behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Viewport {
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub mobile: bool,
 }
 
 impl Viewport {
     pub const DESKTOP: Viewport = Viewport {
         width: 1280,
         height: 800,
+        mobile: false,
     };
+    /// A portrait tablet the size of an 11-inch iPad.
+    pub const TABLET: Viewport = Viewport {
+        width: 820,
+        height: 1180,
+        mobile: true,
+    };
+    /// A typical modern phone in portrait.
+    pub const PHONE: Viewport = Viewport {
+        width: 390,
+        height: 844,
+        mobile: true,
+    };
+
+    /// Names accepted by [`Viewport::parse`] besides `WIDTHxHEIGHT`.
+    pub const PRESETS: [&'static str; 3] = ["desktop", "tablet", "phone"];
+
+    /// `desktop`, `tablet`, `phone`, or `WIDTHxHEIGHT` (a desktop-style
+    /// window of that size), case-insensitive.
+    pub fn parse(text: &str) -> Result<Viewport, String> {
+        let text = text.trim().to_ascii_lowercase();
+        match text.as_str() {
+            "desktop" => return Ok(Self::DESKTOP),
+            "tablet" => return Ok(Self::TABLET),
+            "phone" | "mobile" => return Ok(Self::PHONE),
+            _ => {}
+        }
+        let size = text.split_once('x').and_then(|(w, h)| {
+            Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
+        });
+        match size {
+            Some((width, height)) if (200..=7680).contains(&width) && (200..=4320).contains(&height) => {
+                Ok(Viewport { width, height, mobile: false })
+            }
+            Some(_) => Err(format!("viewport `{text}` is out of range (200 to 7680 by 200 to 4320)")),
+            None => Err(format!(
+                "unknown viewport `{text}`; use desktop, tablet, phone or WIDTHxHEIGHT such as 1440x900"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for Viewport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match *self {
+            Self::DESKTOP => Some("desktop"),
+            Self::TABLET => Some("tablet"),
+            Self::PHONE => Some("phone"),
+            _ => None,
+        };
+        match name {
+            Some(n) => write!(f, "{n} ({}×{})", self.width, self.height),
+            None if self.mobile => write!(f, "{}×{} (touch)", self.width, self.height),
+            None => write!(f, "{}×{}", self.width, self.height),
+        }
+    }
 }
 
 /// Opaque id of a browser session inside the sidecar.
@@ -148,6 +208,39 @@ pub trait BrowserDriver: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_viewports() {
+        assert_eq!(Viewport::parse("Phone"), Ok(Viewport::PHONE));
+        assert_eq!(Viewport::parse("tablet"), Ok(Viewport::TABLET));
+        assert_eq!(Viewport::parse("desktop"), Ok(Viewport::DESKTOP));
+        assert_eq!(
+            Viewport::parse("1440x900"),
+            Ok(Viewport {
+                width: 1440,
+                height: 900,
+                mobile: false
+            })
+        );
+        assert!(Viewport::parse("10x10")
+            .unwrap_err()
+            .contains("out of range"));
+        assert!(Viewport::parse("huge")
+            .unwrap_err()
+            .contains("unknown viewport"));
+        assert_eq!(Viewport::PHONE.to_string(), "phone (390×844)");
+        assert_eq!(Viewport::parse("800x600").unwrap().to_string(), "800×600");
+    }
+
+    #[test]
+    fn viewport_json_defaults_to_not_mobile() {
+        let v: Viewport = serde_json::from_str(r#"{"width":1,"height":2}"#).unwrap();
+        assert!(!v.mobile);
+        assert_eq!(
+            serde_json::to_value(Viewport::PHONE).unwrap()["mobile"],
+            true
+        );
+    }
 
     #[test]
     fn finds_the_sidecar_in_a_parent_folder() {

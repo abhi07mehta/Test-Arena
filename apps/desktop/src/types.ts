@@ -32,6 +32,7 @@ export interface GoalResult {
 
 export interface BrowserResult {
   engine: Engine;
+  viewport: { width: number; height: number; mobile: boolean };
   goals: GoalResult[];
   error: string | null;
 }
@@ -46,6 +47,9 @@ export interface RunReport {
   passed: boolean;
   goals: string[];
   browsers: BrowserResult[];
+  usage: { calls: number; input_tokens: number; output_tokens: number };
+  /** Estimated US dollars; null when the model has no known price. */
+  cost_usd: number | null;
 }
 
 export interface RunOutcome {
