@@ -27,7 +27,7 @@ scripts/ci-local.sh rust       # or just some stages: rust desktop driver e2e de
 
 `ci-local.sh` needs Rust, Node 22, Playwright's Chromium (`cd driver && npx playwright install chromium`),
 `cargo install --locked cargo-deny`, and on Linux the Tauri system libraries (see `.github/workflows/ci.yml`).
-Maintainers gate pull requests with `scripts/ci-local.sh --report`, which posts a `local-ci` status on the PR's
+Maintainers gate pull requests with `scripts/ci-local.sh --report`, which records the result on the PR's
 head commit. GitHub Actions runs Linux after merges to `main` and the full Linux/macOS/Windows matrix nightly;
 add the `full-ci` label to a PR to run that matrix before merging.
 

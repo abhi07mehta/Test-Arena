@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Local CI gate: runs every check GitHub CI runs on Linux, on this machine,
-# and (with --report) posts the result as a "local-ci" commit status so a PR
+# and (with --report) records the result on the PR (a "local-ci" commit status,
+# or a "Local CI" section in the PR description when statuses are refused) so a PR
 # can be merged without spending GitHub Actions minutes.
 #
 # Usage:
@@ -25,7 +26,7 @@ for arg in "$@"; do
   case "$arg" in
     --report) REPORT=1 ;;
     --list) printf '%s\n' "${ALL_STAGES[@]}"; exit 0 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) STAGES+=("$arg") ;;
   esac
 done
@@ -94,6 +95,37 @@ stage_deny() {
   (cd apps/desktop/src-tauri && cargo deny --all-features --config "$ROOT/deny.toml" check)
 }
 
+# Record the result for HEAD: a `local-ci` commit status when the token may
+# write statuses, otherwise a "Local CI" section in the open PR's description.
+post_result() {
+  local sha repo state desc branch pr body section
+  sha="$(git rev-parse HEAD)"
+  repo="$(git config --get remote.origin.url | sed -E 's#(git@github.com:|https?://([^@/]*@)?github.com/|.*/git/)##; s#\.git$##')"
+  state=success; [ "$FAILED" -eq 1 ] && state=failure
+  desc="Linux, $TEST_ENGINES: ${SUMMARY% }"
+  if gh api "repos/$repo/statuses/$sha" -f state="$state" -f context=local-ci \
+       -f description="${desc:0:140}" >/dev/null 2>&1; then
+    echo "posted local-ci=$state for $sha"; return 0
+  fi
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  pr="$(gh api "repos/$repo/pulls?head=${repo%%/*}:$branch&state=open" --jq '.[0].number // empty')"
+  if [ -z "$pr" ]; then
+    echo "could not post a commit status, and $branch has no open PR" >&2; return 1
+  fi
+  section="<!-- local-ci -->
+### Local CI: $([ "$state" = success ] && echo "✅ passed" || echo "❌ failed")
+\`${sha:0:12}\` · $(date -u +%Y-%m-%dT%H:%MZ) · Linux · browsers: $TEST_ENGINES
+$(for st in "${STAGES[@]}"; do echo "- $st: ${RESULT[$st]} (${SECS[$st]}s)"; done)
+<!-- /local-ci -->"
+  body="$(gh api "repos/$repo/pulls/$pr" --jq '.body // ""')"
+  body="$(python3 -c 'import re,sys; b,s=sys.argv[1],sys.argv[2]; p=re.compile(r"<!-- local-ci -->.*?<!-- /local-ci -->",re.S); print(p.sub(lambda m:s,b) if p.search(b) else (b.rstrip()+"\n\n"+s))' "$body" "$section")"
+  if gh api -X PATCH "repos/$repo/pulls/$pr" -f body="$body" >/dev/null; then
+    echo "recorded local-ci=$state for $sha in PR #$pr"
+  else
+    echo "could not record the result on PR #$pr" >&2; return 1
+  fi
+}
+
 declare -A RESULT
 declare -A SECS
 FAILED=0
@@ -121,15 +153,6 @@ echo
 echo "local-ci: ${SUMMARY% }"
 
 if [ "$REPORT" -eq 1 ]; then
-  sha="$(git rev-parse HEAD)"
-  repo="$(git config --get remote.origin.url | sed -E 's#(git@github.com:|https?://([^@/]*@)?github.com/|.*/git/)##; s#\.git$##')"
-  state=success; [ "$FAILED" -eq 1 ] && state=failure
-  desc="Linux, $TEST_ENGINES: ${SUMMARY% }"
-  if gh api "repos/$repo/statuses/$sha" -f state="$state" -f context=local-ci \
-       -f description="${desc:0:140}" >/dev/null; then
-    echo "posted local-ci=$state for $sha on $repo"
-  else
-    echo "could not post the commit status" >&2; FAILED=1
-  fi
+  post_result || FAILED=1
 fi
 exit "$FAILED"

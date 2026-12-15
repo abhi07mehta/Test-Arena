@@ -11,7 +11,8 @@ Test-Arena is an open-source, local-first, AI-driven cross-browser testing tool.
    `gh api repos/abhi07mehta/Test-Arena/pulls -f title='…' -f head='auto/<slug>' -f base=main -f body='…'`
 5. Gate the PR locally, not on GitHub Actions (minutes are scarce): with a clean worktree on the PR's head commit run
    `scripts/ci-local.sh --report`. It runs fmt, clippy, tests, the driver and desktop builds, the demo-shop E2E (Chromium)
-   and `cargo deny`, then posts a `local-ci` commit status. Fix until it passes, then squash-merge:
+   and `cargo deny`, then records the result on the PR (a `local-ci` status, or a "Local CI" section in the PR description;
+   the cloud proxy refuses statuses). Merge only when that result is a pass for the head commit:
    `gh api -X PUT repos/abhi07mehta/Test-Arena/pulls/<n>/merge -f merge_method=squash`.
    Only add the `full-ci` label (or run the CI workflow by hand) when a change is OS-specific (paths, process spawning, packaging)
    so macOS and Windows run before merge. After merging, check the Linux CI run on `main`:
