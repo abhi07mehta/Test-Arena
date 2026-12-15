@@ -7,9 +7,13 @@ Test-Arena is an open-source, local-first, AI-driven cross-browser testing tool.
 1. Read `docs/PROGRESS.md`. Take the **first unchecked item** in the current phase (or finish an item marked in progress).
 2. Create a branch `auto/<short-slug>` from `main`.
 3. Implement the item in small, reviewable commits. Add tests for every behaviour change.
-4. Push the branch and wait for CI: `gh run list -R abhi07mehta/Test-Arena --branch <branch>` / `gh run watch <id>`.
+4. Push the branch and open a PR. GraphQL (`gh pr create`) is blocked in cloud sessions; use REST:
+   `gh api repos/abhi07mehta/Test-Arena/pulls -f title='…' -f head='auto/<slug>' -f base=main -f body='…'`
+5. Wait for CI on the PR: `gh api 'repos/abhi07mehta/Test-Arena/actions/runs?branch=auto/<slug>' --jq '.workflow_runs[0] | [.id,.status,.conclusion]'`,
+   then `gh api repos/abhi07mehta/Test-Arena/actions/runs/<id>/jobs` for job results and logs.
    CI is the compiler: the cloud workspace usually cannot download crates, so never claim code compiles until CI is green.
-5. Fix until CI is green, then merge into `main` with a fast-forward or squash (`gh pr create` + `gh pr merge --squash --delete-branch`).
+   Fix until green, then squash-merge: `gh api -X PUT repos/abhi07mehta/Test-Arena/pulls/<n>/merge -f merge_method=squash`.
+   (Deleting branches may be refused by the proxy; leaving merged `auto/*` branches is fine.)
 6. Tick the item in `docs/PROGRESS.md`, add a one-line entry to its log (date, item, PR link), commit to `main`.
 7. One item per session unless the item is tiny. Stop rather than leave `main` red.
 
