@@ -39,7 +39,9 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 
 ## Questions for the owner
 
-(none yet)
+- **Phase gates need real model runs.** The PRD gates (8 of 10 planted bugs found, 9 of 10 stable verdicts) can only be measured with a real model. CI and these sessions have no API key and must not spend money. Which model and budget should be used? A suggestion: run `demo-app/plans/explore.yaml` 10 times with `anthropic/claude-sonnet-5-5` and `budget.max_cost_usd`, then score the reports against `demo-app/BUGS.md`.
+- **Low temperature (PRD risk table).** Current Claude models reject `temperature`, so the Anthropic provider no longer sends it. Stability has to come from the prompt, the fixed action set and evidence-backed verdicts. Is that acceptable, or should the gate include a repeat-on-fail option?
+- **axe-core is MPL-2.0.** It is installed as an unmodified npm dependency of the sidecar, which the MPL allows alongside MIT/Apache code. Confirm that this is fine for releases.
 
 ## Log
 

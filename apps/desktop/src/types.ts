@@ -13,6 +13,9 @@ export interface Plan {
   allowed_origins: string[];
   secrets: string[];
   goals: string[];
+  max_model_calls: number;
+  /** Rough upper estimate in US dollars; null when the model has no known price. */
+  estimated_max_cost_usd: number | null;
 }
 
 export interface Finding {

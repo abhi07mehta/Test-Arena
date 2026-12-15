@@ -307,6 +307,18 @@ async fn run(args: RunArgs) -> Result<()> {
         engines.join(", "),
         viewport.unwrap_or(plan.viewport)
     );
+    if let Some(price) = plan.price_for(model_name) {
+        let estimate = plan.estimated_max_cost(price);
+        if estimate > 0.0 {
+            let cap = cost_limit
+                .map(|l| format!("; the run stops at ${:.2}", l.max_usd))
+                .unwrap_or_default();
+            println!(
+                "Up to {} model calls, roughly ${estimate:.2} at most{cap}",
+                plan.max_model_calls()
+            );
+        }
+    }
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
         driver,

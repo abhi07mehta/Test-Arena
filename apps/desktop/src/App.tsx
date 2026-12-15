@@ -132,6 +132,10 @@ function PlanCard({ plan, path }: { plan: Plan; path: string }) {
           <dt>Step budget</dt>
           <dd>{plan.budget.max_steps}</dd>
         </div>
+        <div>
+          <dt>Model cost</dt>
+          <dd>{planCostLabel(plan)}</dd>
+        </div>
       </dl>
       <h2>{plan.mode === "explore" ? "Focus areas" : "Goals"}</h2>
       <ol className="goals">
@@ -264,4 +268,12 @@ function costLabel(cost: number | null): string {
 function changesLabel(c: NonNullable<RunOutcome["report"]["changes"]>): string {
   const n = c.verdicts.length + c.new_findings.length + c.gone_findings.length;
   return n === 0 ? "no changes since the last run" : `${n} change(s) since the last run`;
+}
+
+/** "up to about $0.52 (stops at $0.50)", or "unknown". */
+function planCostLabel(plan: Plan): string {
+  const cap = plan.budget.max_cost_usd;
+  const stop = cap === null ? "" : ` (stops at $${cap.toFixed(2)})`;
+  if (plan.estimated_max_cost_usd === null) return `unknown${stop}`;
+  return `up to about $${plan.estimated_max_cost_usd.toFixed(2)}${stop}`;
 }

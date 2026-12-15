@@ -18,9 +18,29 @@ pub struct RunOutcome {
     pub report_path: String,
 }
 
+/// A plan as the UI shows it, with the cost estimate worked out.
+#[derive(serde::Serialize)]
+pub struct PlanInfo {
+    #[serde(flatten)]
+    pub plan: Plan,
+    pub max_model_calls: u64,
+    /// Rough upper estimate in US dollars; `None` when the model has no known price.
+    pub estimated_max_cost_usd: Option<f64>,
+}
+
 #[tauri::command]
-pub fn load_plan(path: String) -> Result<Plan, String> {
-    Plan::load(Path::new(&path)).map_err(|e| e.to_string())
+pub fn load_plan(path: String) -> Result<PlanInfo, String> {
+    let plan = Plan::load(Path::new(&path)).map_err(|e| e.to_string())?;
+    let estimate = plan
+        .model
+        .as_deref()
+        .and_then(|m| plan.price_for(m))
+        .map(|p| plan.estimated_max_cost(p));
+    Ok(PlanInfo {
+        max_model_calls: plan.max_model_calls(),
+        estimated_max_cost_usd: estimate,
+        plan,
+    })
 }
 
 /// Run a plan in all its browsers and write the report next to the plan,
@@ -117,8 +137,18 @@ mod tests {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/plans");
         for name in ["smoke.yaml", "checkout.yaml", "explore.yaml"] {
             let plan = load_plan(examples.join(name).to_string_lossy().into_owned()).unwrap();
-            assert!(!plan.goals.is_empty(), "{name}");
+            assert!(!plan.plan.goals.is_empty(), "{name}");
+            assert!(plan.max_model_calls > 0, "{name}");
         }
+        // checkout.yaml uses a priced Anthropic model.
+        let checkout = load_plan(
+            examples
+                .join("checkout.yaml")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .unwrap();
+        assert!(checkout.estimated_max_cost_usd.is_some_and(|c| c > 0.0));
         assert!(load_plan("/no/such/plan.yaml".into()).is_err());
     }
 
