@@ -41,6 +41,9 @@ cd Test-Arena
 # Build the Playwright sidecar and download browsers
 cd driver && npm install && npm run build && npm run browsers && cd ..
 
+# On Linux, also install the system libraries the browsers need (WebKit needs the most)
+# cd driver && sudo npx playwright install-deps && cd ..
+
 # Check your setup
 cargo run -p testarena-cli -- doctor
 
@@ -78,6 +81,25 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 | Anthropic | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL` |
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
+
+### Export a Playwright test
+
+A passing run can become a regular [Playwright Test](https://playwright.dev/docs/intro) file that replays it without the AI:
+
+```bash
+test-arena export test-arena-runs/20261215-150506            # writes <run>/chromium.spec.ts
+test-arena export test-arena-runs/20261215-150506 --browser webkit -o tests/checkout.spec.ts
+```
+
+Each click and fill uses a locator by role and accessible name (`page.getByRole('button', { name: 'Sign in', exact: true })`) that was checked during the run to match exactly the element the agent used. Secrets become `process.env.NAME` reads, and each goal ends with an assertion on the final address. Steps without a reliable locator are marked `TODO` for you to fill in.
+
+### Accessibility
+
+Every new page the agent visits (up to 50 per browser) is scanned with [axe-core](https://github.com/dequelabs/axe-core) against WCAG 2.1 A and AA. Problems appear in their own section of the report, most severe first, with the browsers that saw them. They do not change verdicts, and automated checks find only part of what a manual audit would. Turn the scan off with `checks: { accessibility: false }`.
+
+### Browsers
+
+`browsers` takes any of `chromium`, `firefox` and `webkit`, all run at the same time. WebKit is Playwright's build of Safari's engine, so it catches most Safari-only problems on every platform. Each browser's results, screenshots and findings are kept apart in the report. CI runs every change in all three.
 
 ### Viewports
 
@@ -137,5 +159,7 @@ Contributions are very welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Good 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+The browser sidecar installs [axe-core](https://github.com/dequelabs/axe-core) (MPL-2.0) as an unmodified npm dependency; its license applies to its own files only.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Test-Arena by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

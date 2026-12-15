@@ -19,6 +19,9 @@ def expect(ok, message):
 
 
 expected_verdicts = ["pass", "fail", "fail", "fail", "fail", "pass"]
+plan = (pathlib.Path(__file__).parent / "e2e.yaml").read_text()
+planned = next(l for l in plan.splitlines() if l.startswith("browsers:"))
+planned = [e.strip() for e in planned.split("[", 1)[1].split("]", 1)[0].split(",")]
 secret = sys.argv[2] if len(sys.argv) > 2 else None
 
 for browser in report["browsers"]:
@@ -50,6 +53,8 @@ for browser in report["browsers"]:
     for shot in shots:
         expect((run / shot).is_file(), f"{engine}: screenshot {shot} listed but missing")
 
+engines = [b["engine"] for b in report["browsers"]]
+expect(engines == planned, f"browsers {engines}, plan has {planned}")
 expect(not report["passed"], "run should not pass")
 expect("<script" not in html, "report.html contains a script")
 if secret:

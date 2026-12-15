@@ -31,9 +31,9 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 
 ## Phase 2: v0.2
 
-- [ ] WebKit in CI and docs
-- [ ] axe-core accessibility scan per page
-- [ ] Export a passing run as a Playwright TypeScript test
+- [x] WebKit in CI and docs
+- [x] axe-core accessibility scan per page
+- [x] Export a passing run as a Playwright TypeScript test
 - [ ] SQLite run history and "what changed since last run"
 - [ ] Video and Playwright trace per run
 
@@ -62,3 +62,6 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Release workflow | [#14](https://github.com/abhi07mehta/Test-Arena/pull/14) |
 | 2026-12-15 | Cost budget | [#15](https://github.com/abhi07mehta/Test-Arena/pull/15) |
 | 2026-12-15 | Viewport presets | [#15](https://github.com/abhi07mehta/Test-Arena/pull/15) |
+| 2026-12-15 | WebKit in CI | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
+| 2026-12-15 | axe-core accessibility scan | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
+| 2026-12-15 | Playwright test export | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |

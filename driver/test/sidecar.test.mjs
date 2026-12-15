@@ -54,9 +54,11 @@ for (const engine of engines) {
       const greet = refOf(obs.snapshot, /button "Greet"/);
 
       let out = await call("page.act", { sessionId, action: { type: "fill", element: email, value: "Ada" } });
-      assert.deepEqual(out, { ok: true, error: null });
+      assert.deepEqual(out, { ok: true, error: null, locator: "page.getByRole('textbox', { name: 'Email', exact: true })" });
       out = await call("page.act", { sessionId, action: { type: "click", element: `[ref=${greet}]` } });
-      assert.deepEqual(out, { ok: true, error: null });
+      assert.deepEqual(out, { ok: true, error: null, locator: "page.getByRole('button', { name: 'Greet', exact: true })" });
+      out = await call("page.act", { sessionId, action: { type: "press", key: "Tab" } });
+      assert.deepEqual(out, { ok: true, error: null, locator: null });
 
       obs = await call("page.observe", { sessionId });
       assert.match(obs.snapshot, /Hello Ada/);
@@ -165,6 +167,30 @@ for (const engine of engines) {
       await call("page.goto", { sessionId, url: "data:text/html," + encodeURIComponent(page) });
       const obs = await call("page.observe", { sessionId });
       assert.equal(obs.title, "390 true");
+      await call("session.close", { sessionId });
+    } finally {
+      stop();
+    }
+  });
+}
+
+for (const engine of engines) {
+  test(`${engine}: the axe audit finds an image without alt text`, async () => {
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", { engine, headless: true });
+      // A strict CSP must not stop the audit.
+      const page = `<!doctype html><html lang=en><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:"><title>A11y</title><main><h1>Hi</h1><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<button></button></main>`;
+      await call("page.goto", { sessionId, url: "data:text/html," + encodeURIComponent(page) });
+      const { violations } = await call("page.evaluate", { sessionId, script: "axe" });
+      const ids = violations.map((v) => v.id);
+      assert.ok(ids.includes("image-alt"), ids.join(","));
+      assert.ok(ids.includes("button-name"), ids.join(","));
+      // A second run reuses the injected script.
+      const again = await call("page.evaluate", { sessionId, script: "axe" });
+      assert.equal(again.violations.length, violations.length);
+      await assert.rejects(call("page.evaluate", { sessionId, script: "alert(1)" }), /not allowed/);
       await call("session.close", { sessionId });
     } finally {
       stop();

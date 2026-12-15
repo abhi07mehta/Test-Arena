@@ -42,10 +42,10 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm run build
-      - run: npx playwright install --with-deps chromium firefox
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm test
         env:
-          TEST_ENGINES: chromium,firefox
+          TEST_ENGINES: chromium,firefox,webkit
 
   desktop:
     name: Desktop app (Linux)

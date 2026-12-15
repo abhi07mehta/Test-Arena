@@ -9,6 +9,8 @@ import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } 
 import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
 import { isAllowedNavigation } from "./scope.js";
 import { pageOptions } from "./viewport.js";
+import { audit } from "./audit.js";
+import { roleLocatorCode, roleOf, selectorLocatorCode } from "./codegen.js";
 
 type Engine = "chromium" | "firefox" | "webkit";
 
@@ -16,6 +18,8 @@ interface Session {
   browser: Browser;
   page: Page;
   events: { kind: string; message: string }[];
+  /** Full snapshot from the latest observation, to name elements by role. */
+  snapshot: string;
 }
 
 type Action =
@@ -33,6 +37,30 @@ let nextSession = 1;
 function locate(page: Page, element: string) {
   const ref = parseRef(element);
   return ref ? page.locator(`aria-ref=${ref}`) : page.locator(element).first();
+}
+
+/**
+ * Code for a locator that finds the same element without snapshot refs, or
+ * null. Role locators are checked to resolve to exactly the target element.
+ */
+async function stableLocator(page: Page, snapshot: string, element: string): Promise<string | null> {
+  const ref = parseRef(element);
+  if (!ref) return selectorLocatorCode(element);
+  // Role locators search the main frame; an element in an iframe fails the
+  // identity check below and gets no locator.
+  const rn = roleOf(snapshot, ref);
+  if (!rn) return null;
+  try {
+    const target = await page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 });
+    if (!target) return null;
+    const candidates = page.getByRole(rn.role as any, rn.name !== null ? { name: rn.name, exact: true } : {});
+    const matches = await candidates.evaluateAll((els, t) => els.map((e) => e === t), target);
+    const nth = matches.indexOf(true);
+    if (nth < 0 || matches.length > 20) return null;
+    return roleLocatorCode(rn, nth, matches.length);
+  } catch {
+    return null;
+  }
 }
 
 function session(id: unknown): Session {
@@ -78,7 +106,7 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
       });
     }
     const sessionId = `${p.engine}-${nextSession++}`;
-    sessions.set(sessionId, { browser, page, events });
+    sessions.set(sessionId, { browser, page, events, snapshot: "" });
     return { sessionId };
   },
 
@@ -92,7 +120,8 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
   // Refs stay valid until the next observation.
   async "page.observe"(p) {
     const s = session(p.sessionId);
-    const snapshot = truncateSnapshot(await s.page.ariaSnapshot({ mode: "ai" }), p.maxChars ?? MAX_SNAPSHOT_CHARS);
+    s.snapshot = await s.page.ariaSnapshot({ mode: "ai" });
+    const snapshot = truncateSnapshot(s.snapshot, p.maxChars ?? MAX_SNAPSHOT_CHARS);
     let screenshot: string | null = null;
     if (typeof p.screenshotPath === "string") {
       // Evidence is best effort: retry once (busy machines can be slow to
@@ -113,8 +142,11 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
   // `element` is a ref from the latest observation (`e5`); anything else is
   // treated as a Playwright selector, which scripted plans and tests use.
   async "page.act"(p) {
-    const { page } = session(p.sessionId);
+    const s = session(p.sessionId);
+    const { page } = s;
     const a = p.action as Action;
+    // Name the element before acting: a click may leave the page.
+    const locator = a.type === "click" || a.type === "fill" ? await stableLocator(page, s.snapshot, a.element) : null;
     try {
       switch (a.type) {
         case "click":
@@ -138,12 +170,22 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
         default:
           throw new Error(`unsupported action ${JSON.stringify(a)}`);
       }
-      return { ok: true, error: null };
+      return { ok: true, error: null, locator };
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      return { ok: false, error: e instanceof Error ? e.message : String(e), locator };
     }
   },
 
+  async "page.evaluate"(p) {
+    const { page } = session(p.sessionId);
+    // Allow-listed, bundled scripts only.
+    switch (p.script) {
+      case "axe":
+        return { violations: await audit(page) };
+      default:
+        throw new Error(`script ${String(p.script)} is not allowed`);
+    }
+  },
   async "session.close"(p) {
     const s = session(p.sessionId);
     sessions.delete(String(p.sessionId));
