@@ -1,0 +1,45 @@
+{
+  "name": "test-arena",
+  "version": "0.0.1",
+  "description": "AI-driven cross-browser testing of web apps, local-first. Installs and runs the Test-Arena CLI.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abhi07mehta/Test-Arena.git",
+    "directory": "packaging/npm"
+  },
+  "homepage": "https://github.com/abhi07mehta/Test-Arena#readme",
+  "bugs": "https://github.com/abhi07mehta/Test-Arena/issues",
+  "keywords": [
+    "testing",
+    "e2e",
+    "playwright",
+    "ai",
+    "cross-browser",
+    "qa"
+  ],
+  "type": "commonjs",
+  "bin": {
+    "test-arena": "bin/test-arena.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

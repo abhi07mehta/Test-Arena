@@ -1,0 +1,24 @@
+# Weekly, grouped dependency updates. PRs are gated by scripts/ci-local.sh
+# like any other PR (see CLAUDE.md); security updates are not grouped.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/apps/desktop/src-tauri"]
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      rust-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directories: ["/driver", "/apps/desktop", "/packaging/npm"]
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]

@@ -10,7 +10,7 @@
 #   scripts/ci-local.sh --report        # run all, then post the commit status
 #   scripts/ci-local.sh --list          # list stages
 #
-# Stages: rust desktop driver e2e deny
+# Stages: rust desktop driver e2e deny package
 # Browsers: uses whatever Playwright browsers are installed; set
 # TEST_ENGINES=chromium,firefox,webkit to require more than chromium.
 # Exit code: 0 when every stage passed, 1 otherwise.
@@ -19,7 +19,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-ALL_STAGES=(rust desktop driver e2e deny)
+ALL_STAGES=(rust desktop driver e2e deny package)
 REPORT=0
 STAGES=()
 for arg in "$@"; do
@@ -39,7 +39,21 @@ if [ "$REPORT" -eq 1 ]; then
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "--report needs a clean worktree: the status is posted for HEAD" >&2; exit 2
   fi
+  # Check exactly what is committed: run in a fresh checkout of HEAD, so
+  # untracked or ignored local files (lockfiles, build output) cannot hide a
+  # problem. The Cargo target folder is shared to keep builds incremental.
+  if [ -z "${CI_LOCAL_CHECKOUT:-}" ]; then
+    checkout="$(mktemp -d)/checkout"
+    git worktree add -q --detach "$checkout" HEAD || exit 2
+    CI_LOCAL_CHECKOUT=1 CI_LOCAL_BRANCH="$(git rev-parse --abbrev-ref HEAD)" \
+      CI_LOCAL_LOG_DIR="$ROOT/target/ci-local" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}" \
+      "$checkout/scripts/ci-local.sh" "$@"
+    code=$?
+    git worktree remove --force "$checkout"
+    exit "$code"
+  fi
 fi
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 LOG_DIR="${CI_LOCAL_LOG_DIR:-$ROOT/target/ci-local}"
 mkdir -p "$LOG_DIR"
@@ -78,7 +92,7 @@ stage_e2e() {
   pid=$!
   for _ in $(seq 1 30); do curl -sf http://localhost:3000/ >/dev/null && break; sleep 1; done
   TESTARENA_SECRET_DEMO_PASSWORD=correct-horse \
-    ./target/debug/test-arena run demo-app/plans/e2e.yaml --out "$out/runs" --browsers "$TEST_ENGINES"
+    "$TARGET_DIR/debug/test-arena" run demo-app/plans/e2e.yaml --out "$out/runs" --browsers "$TEST_ENGINES"
   code=$?
   kill "$pid" 2>/dev/null
   # The demo shop is full of bugs, so the run must report failures (exit 1).
@@ -107,7 +121,7 @@ post_result() {
        -f description="${desc:0:140}" >/dev/null 2>&1; then
     echo "posted local-ci=$state for $sha"; return 0
   fi
-  branch="$(git rev-parse --abbrev-ref HEAD)"
+  branch="${CI_LOCAL_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
   pr="$(gh api "repos/$repo/pulls?head=${repo%%/*}:$branch&state=open" --jq '.[0].number // empty')"
   if [ -z "$pr" ]; then
     echo "could not post a commit status, and $branch has no open PR" >&2; return 1
@@ -124,6 +138,37 @@ $(for st in "${STAGES[@]}"; do echo "- $st: ${RESULT[$st]} (${SECS[$st]}s)"; don
   else
     echo "could not record the result on PR #$pr" >&2; return 1
   fi
+}
+
+# Release packaging from a local file:// "release": archive the host build like the release
+# workflow, then install it with install.sh, the Homebrew formula generator and
+# the npm wrapper (npm still fetches the driver's packages).
+stage_package() {
+  local target version tmp rel
+  target="$(rustc -vV | sed -n 's/^host: //p')"
+  version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+  tmp="$(mktemp -d)"
+  rel="$tmp/releases/download/v$version"
+  scripts/check-versions.sh "$version" &&
+  scripts/changelog-section.sh Unreleased >/dev/null &&
+  cargo build -q --release --locked -p testarena-cli --target "$target" &&
+  (cd driver && { [ -f dist/index.js ] || { npm ci --no-audit --no-fund && npm run build; }; }) &&
+  scripts/package-cli.sh "$version" "$tmp/dist" "$target" &&
+  mkdir -p "$rel" && cp "$tmp/dist/test-arena-$version-$target.tar.gz" "$rel/" &&
+  (cd "$rel" && sha256sum -- *.tar.gz > SHA256SUMS &&
+    for t in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+      grep -q "$t" SHA256SUMS || echo "0000000000000000000000000000000000000000000000000000000000000000  test-arena-$version-$t.tar.gz" >> SHA256SUMS
+    done) &&
+  scripts/homebrew-formula.sh "$version" "$rel/SHA256SUMS" > "$tmp/test-arena.rb" &&
+  { ! command -v ruby >/dev/null || ruby -c "$tmp/test-arena.rb"; } &&
+  HOME="$tmp/home" TEST_ARENA_BASE_URL="file://$tmp/releases" TEST_ARENA_VERSION="$version" \
+    sh scripts/install.sh --browsers none &&
+  "$tmp/home/.local/bin/test-arena" --version &&
+  "$tmp/home/.local/bin/test-arena" doctor | grep -qE 'driver/dist/index\.js' &&
+  (cd packaging/npm && npm test) &&
+  TEST_ARENA_HOME="$tmp/npm-home" TEST_ARENA_BASE_URL="file://$tmp/releases" \
+    node packaging/npm/bin/test-arena.js --version &&
+  rm -rf "$tmp"
 }
 
 declare -A RESULT

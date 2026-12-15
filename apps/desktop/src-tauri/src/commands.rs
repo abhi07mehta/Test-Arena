@@ -3,7 +3,7 @@
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use testarena_core::{
     history, keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport,
@@ -47,8 +47,10 @@ pub fn load_plan(path: String) -> Result<PlanInfo, String> {
 /// Run a plan in all its browsers and write the report next to the plan,
 /// in `test-arena-runs/<timestamp>/`.
 #[tauri::command]
-pub async fn run_plan(path: String, headed: bool) -> Result<RunOutcome, String> {
-    run(Path::new(&path), headed)
+pub async fn run_plan(app: AppHandle, path: String, headed: bool) -> Result<RunOutcome, String> {
+    // Installers bundle the sidecar as a resource (tauri.bundle.conf.json).
+    let resources = app.path().resource_dir().ok();
+    run(Path::new(&path), headed, resources)
         .await
         .map_err(|e| e.to_string())
 }
@@ -63,6 +65,7 @@ pub fn open_report(app: AppHandle, path: String) -> Result<(), String> {
 async fn run(
     plan_path: &Path,
     headed: bool,
+    resource_dir: Option<std::path::PathBuf>,
 ) -> Result<RunOutcome, Box<dyn std::error::Error + Send + Sync>> {
     let plan = Plan::load(plan_path)?;
     let spec = plan.model.clone().ok_or(
@@ -82,6 +85,7 @@ async fn run(
     let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
 
     let mut roots = vec![plan_dir.to_path_buf()];
+    roots.extend(resource_dir);
     roots.extend(testarena_driver::default_sidecar_roots());
     let script = testarena_driver::locate_sidecar(&roots).ok_or(
         "could not find the browser sidecar (driver/dist/index.js); build it with `cd driver && npm install && npm run build`, or set TESTARENA_DRIVER",
@@ -175,9 +179,7 @@ mod tests {
         )
         .unwrap();
         std::env::set_var("TESTARENA_SECRET_DEMO_PASSWORD", "correct-horse");
-        let out = run_plan(plan.to_string_lossy().into_owned(), false)
-            .await
-            .unwrap();
+        let out = run(&plan, false, None).await.unwrap();
         assert!(Path::new(&out.report_path).is_file());
         let verdicts: Vec<_> = out.report.browsers[0]
             .goals
