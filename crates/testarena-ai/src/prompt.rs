@@ -26,6 +26,17 @@ To finish:
   when they break the goal or show a bug; ignore unrelated noise such as a missing favicon.
 - blocked: you could not proceed (missing data, login wall without credentials, unclear goal).
 
+To report a bug and keep going (one bug per report; do not report the same bug twice):
+{"decision":"report","bug":"<what is broken, where, and how you saw it>","severity":"high"|"medium"|"low"}
+- high: data loss, crash, a core flow cannot be completed, security problem.
+- medium: a feature misbehaves but there is a workaround.
+- low: cosmetic or wording problems.
+
+When MODE is explore, there is no single task: act like a curious tester. Visit the pages
+and try the controls and forms a real user would, with realistic and edge-case input.
+Report every bug you find, then continue. Finish (verdict pass) once you have covered the
+site; the verdict is decided by the bugs reported, so do not finish just to report one.
+
 Rules:
 - Refer to elements by the ref shown in the snapshot, e.g. "e5" for a line ending in [ref=e5].
   Refs change after every step, so only use refs from the current snapshot.
@@ -45,8 +56,9 @@ pub fn user_prompt(ctx: &AgentContext) -> String {
     } else {
         format!("\n\nERRORS SINCE LAST STEP:\n- {}", ctx.events.join("\n- "))
     };
+    let mode = if ctx.explore { "MODE: explore\n" } else { "" };
     format!(
-        "GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}{events}\n</page>\n\nReply with one JSON object.",
+        "{mode}GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}{events}\n</page>\n\nReply with one JSON object.",
         goal = ctx.goal,
         url = ctx.url,
         snapshot = ctx.snapshot,
@@ -117,6 +129,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_bug_reports() {
+        let d = parse_decision(
+            r#"{"decision":"report","bug":"Total ignores quantity","severity":"high"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            d,
+            AgentDecision::Report {
+                bug: "Total ignores quantity".into(),
+                severity: crate::Severity::High
+            }
+        );
+        // Severity defaults to medium.
+        let d = parse_decision(r#"{"decision":"report","bug":"Typo"}"#).unwrap();
+        assert!(matches!(
+            d,
+            AgentDecision::Report {
+                severity: crate::Severity::Medium,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn explore_mode_is_announced() {
+        let ctx = AgentContext {
+            explore: true,
+            ..Default::default()
+        };
+        assert!(user_prompt(&ctx).starts_with("MODE: explore\nGOAL:"));
+        assert!(user_prompt(&AgentContext::default()).starts_with("GOAL:"));
+    }
+
+    #[test]
     fn rejects_reply_without_json() {
         assert!(parse_decision("I think we should click the button").is_err());
     }
@@ -154,6 +200,7 @@ mod tests {
             snapshot: "- button \"Join\"".into(),
             history: vec![],
             events: vec![],
+            explore: false,
         };
         let p = user_prompt(&ctx);
         assert!(p.contains("GOAL: Sign up"));

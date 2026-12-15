@@ -4,7 +4,7 @@ use crate::scope::Scope;
 use crate::secrets::Secrets;
 use serde::Serialize;
 use std::path::Path;
-use testarena_ai::{Action, AgentContext, AgentDecision, ModelProvider, Verdict};
+use testarena_ai::{Action, AgentContext, AgentDecision, ModelProvider, Severity, Verdict};
 use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId};
 
 /// One completed step of the loop.
@@ -30,13 +30,55 @@ pub struct Finding {
     /// Index of the step during which it was detected.
     pub step: u32,
     pub message: String,
+    /// Set for bugs the model reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
+    /// A bug the model reported.
+    Bug,
+    /// An uncaught exception in the page.
+    PageError,
+    /// A 5xx response from the server.
+    HttpError,
     /// The page or the agent tried to leave the plan's allowed origins.
     BlockedNavigation,
+}
+
+impl FindingKind {
+    /// Whether this kind means the app is broken (as opposed to the run
+    /// being steered, like a blocked navigation).
+    pub fn is_issue(self) -> bool {
+        matches!(self, Self::Bug | Self::PageError | Self::HttpError)
+    }
+}
+
+/// Collects findings, dropping repeats of the same kind and message.
+#[derive(Default)]
+struct Findings(Vec<Finding>);
+
+impl Findings {
+    fn add(&mut self, kind: FindingKind, step: u32, message: String, severity: Option<Severity>) {
+        if !self
+            .0
+            .iter()
+            .any(|f| f.kind == kind && f.message == message)
+        {
+            self.0.push(Finding {
+                kind,
+                step,
+                message,
+                severity,
+            });
+        }
+    }
+
+    fn issues(&self) -> usize {
+        self.0.iter().filter(|f| f.kind.is_issue()).count()
+    }
 }
 
 /// Result of testing one goal in one browser session.
@@ -73,6 +115,8 @@ pub struct GoalEnv<'a> {
     pub evidence_dir: Option<&'a Path>,
     /// Position of the goal in the plan, for file names.
     pub goal_index: usize,
+    /// Exploration mode: report bugs, verdict from what was found.
+    pub explore: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -97,10 +141,11 @@ pub async fn run_goal(
         scope,
         evidence_dir,
         goal_index,
+        explore,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
-    let mut findings = Vec::new();
+    let mut findings = Findings::default();
 
     for index in 0..max_steps {
         // Observe. Secret values are masked before anything else sees them.
@@ -124,16 +169,32 @@ pub async fn run_goal(
         obs.snapshot = secrets.mask(&obs.snapshot);
         for event in &mut obs.events {
             event.message = secrets.mask(&event.message);
-            if event.kind == "blocked" {
-                history.push(format!(
-                    "note: the page tried to go to {} and was stopped (outside the sites under test)",
-                    event.message
-                ));
-                findings.push(Finding {
-                    kind: FindingKind::BlockedNavigation,
-                    step: index,
-                    message: format!("navigation to {} blocked", event.message),
-                });
+            match event.kind.as_str() {
+                "blocked" => {
+                    history.push(format!(
+                        "note: the page tried to go to {} and was stopped (outside the sites under test)",
+                        event.message
+                    ));
+                    findings.add(
+                        FindingKind::BlockedNavigation,
+                        index,
+                        format!("navigation to {} blocked", event.message),
+                        None,
+                    );
+                }
+                "pageerror" => findings.add(
+                    FindingKind::PageError,
+                    index,
+                    format!("uncaught error: {}", event.message),
+                    None,
+                ),
+                "http" if event.message.starts_with('5') => findings.add(
+                    FindingKind::HttpError,
+                    index,
+                    format!("server error: {}", event.message),
+                    None,
+                ),
+                _ => {}
             }
         }
 
@@ -143,6 +204,7 @@ pub async fn run_goal(
             url: obs.url.clone(),
             snapshot: obs.snapshot.clone(),
             history: history.clone(),
+            explore,
             events: obs
                 .events
                 .iter()
@@ -165,12 +227,36 @@ pub async fn run_goal(
                     error: None,
                     events: obs.events,
                 });
+                let (verdict, reason) = if explore && findings.issues() > 0 {
+                    (
+                        Verdict::Fail,
+                        format!("{reason} ({} issue(s) found)", findings.issues()),
+                    )
+                } else {
+                    (*verdict, reason.clone())
+                };
                 return Ok(GoalResult {
                     goal: goal.to_string(),
-                    verdict: *verdict,
-                    reason: reason.clone(),
+                    verdict,
+                    reason,
                     steps,
-                    findings,
+                    findings: findings.0,
+                });
+            }
+            AgentDecision::Report { bug, severity } => {
+                let bug = secrets.mask(bug);
+                tracing::info!(goal, ?severity, "bug reported");
+                findings.add(FindingKind::Bug, index, bug.clone(), Some(*severity));
+                history.push(format!("{index}: reported bug ({severity:?}): {bug}"));
+                steps.push(StepRecord {
+                    index,
+                    url: obs.url,
+                    title: obs.title,
+                    screenshot,
+                    decision: decision.clone(),
+                    ok: true,
+                    error: None,
+                    events: obs.events,
                 });
             }
             AgentDecision::Act { action, reason } => {
@@ -181,11 +267,7 @@ pub async fn run_goal(
                         .check_navigation(&obs.url, url)
                         .map(|url| Action::Navigate { url })
                         .inspect_err(|e| {
-                            findings.push(Finding {
-                                kind: FindingKind::BlockedNavigation,
-                                step: index,
-                                message: e.clone(),
-                            })
+                            findings.add(FindingKind::BlockedNavigation, index, e.clone(), None)
                         }),
                     other => Ok(other.clone()),
                 };
@@ -222,12 +304,27 @@ pub async fn run_goal(
         }
     }
 
+    // Out of steps. For exploration that is the normal end.
+    let (verdict, reason) = match (explore, findings.issues()) {
+        (true, 0) => (
+            Verdict::Pass,
+            format!("explored for {max_steps} step(s); nothing broken found"),
+        ),
+        (true, n) => (
+            Verdict::Fail,
+            format!("explored for {max_steps} step(s); {n} issue(s) found"),
+        ),
+        (false, _) => (
+            Verdict::Blocked,
+            format!("step budget of {max_steps} spent before the goal finished"),
+        ),
+    };
     Ok(GoalResult {
         goal: goal.to_string(),
-        verdict: Verdict::Blocked,
-        reason: format!("step budget of {max_steps} spent before the goal finished"),
+        verdict,
+        reason,
         steps,
-        findings,
+        findings: findings.0,
     })
 }
 
@@ -246,6 +343,7 @@ pub(crate) mod tests {
             scope,
             evidence_dir: None,
             goal_index: 0,
+            explore: false,
         }
     }
 
@@ -520,5 +618,150 @@ pub(crate) mod tests {
             seen[1].contains("failed: navigation to https://evil.example/ blocked"),
             "{seen:?}"
         );
+    }
+
+    fn report(bug: &str) -> AgentDecision {
+        AgentDecision::Report {
+            bug: bug.into(),
+            severity: Severity::High,
+        }
+    }
+
+    fn wait() -> AgentDecision {
+        AgentDecision::Act {
+            action: Action::Wait { ms: 1 },
+            reason: "look around".into(),
+        }
+    }
+
+    fn explore_env<'a>(max_steps: u32, secrets: &'a Secrets, scope: &'a Scope) -> GoalEnv<'a> {
+        GoalEnv {
+            explore: true,
+            ..env(max_steps, secrets, scope)
+        }
+    }
+
+    #[tokio::test]
+    async fn exploring_collects_bugs_and_page_failures() {
+        let driver = FakeDriver::default();
+        driver.pending_events.lock().unwrap().extend([
+            PageEvent {
+                kind: "pageerror".into(),
+                message: "TypeError: x is undefined".into(),
+            },
+            PageEvent {
+                kind: "pageerror".into(),
+                message: "TypeError: x is undefined".into(),
+            },
+            PageEvent {
+                kind: "http".into(),
+                message: "503 GET http://localhost/api/cart".into(),
+            },
+            PageEvent {
+                kind: "http".into(),
+                message: "404 GET http://localhost/favicon.ico".into(),
+            },
+        ]);
+        let model = ScriptedProvider::new([
+            wait(),
+            report("Cart total ignores quantity"),
+            report("Cart total ignores quantity"),
+            wait(),
+        ]);
+        let (secrets, scope) = (Secrets::default(), Scope::default());
+        let session = SessionId("fake-1".into());
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Explore",
+            explore_env(4, &secrets, &scope),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.verdict, Verdict::Fail);
+        assert!(result.reason.contains("3 issue(s)"), "{}", result.reason);
+        let kinds: Vec<_> = result.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                FindingKind::PageError,
+                FindingKind::HttpError,
+                FindingKind::Bug
+            ]
+        );
+        assert_eq!(result.findings[2].severity, Some(Severity::High));
+        assert_eq!(result.findings[2].step, 1);
+    }
+
+    #[tokio::test]
+    async fn exploring_without_problems_passes_when_the_budget_ends() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new((0..3).map(|_| wait()));
+        let (secrets, scope) = (Secrets::default(), Scope::default());
+        let session = SessionId("fake-1".into());
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Explore",
+            explore_env(3, &secrets, &scope),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert!(result.reason.contains("nothing broken"));
+    }
+
+    #[tokio::test]
+    async fn explore_verdict_follows_findings_not_the_model() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([
+            report("Search returns nothing"),
+            AgentDecision::Finish {
+                verdict: Verdict::Pass,
+                reason: "covered the site".into(),
+            },
+        ]);
+        let (secrets, scope) = (Secrets::default(), Scope::default());
+        let session = SessionId("fake-1".into());
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Explore",
+            explore_env(9, &secrets, &scope),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.verdict, Verdict::Fail);
+        assert_eq!(result.reason, "covered the site (1 issue(s) found)");
+    }
+
+    #[tokio::test]
+    async fn goal_mode_keeps_the_model_verdict_and_records_reports() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([
+            report("Logo is blurry"),
+            AgentDecision::Finish {
+                verdict: Verdict::Pass,
+                reason: "signed up".into(),
+            },
+        ]);
+        let (secrets, scope) = (Secrets::default(), Scope::default());
+        let session = SessionId("fake-1".into());
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Sign up",
+            env(9, &secrets, &scope),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(result.findings.len(), 1);
+        assert_eq!(result.steps.len(), 2);
     }
 }

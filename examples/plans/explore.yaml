@@ -1,0 +1,13 @@
+# Exploration: no script, the agent roams the site and reports anything broken.
+#   test-arena run examples/plans/explore.yaml
+name: Explore the shop
+base_url: http://localhost:3000
+browsers: [chromium, firefox]
+model: anthropic/claude-sonnet-5-5
+mode: explore
+budget:
+  max_steps: 60   # shared by the focus areas below
+# Optional focus areas, explored one after another. Leave out to explore everything.
+goals:
+  - The product catalogue, search and filters
+  - The cart and checkout

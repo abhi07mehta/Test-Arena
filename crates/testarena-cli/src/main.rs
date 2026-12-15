@@ -321,7 +321,11 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
             let _ = writeln!(details, "  {} error: {e}", r.engine);
         }
         for f in r.goals.iter().flat_map(|g| &g.findings) {
-            let _ = writeln!(details, "  {} finding: {}", r.engine, f.message);
+            let severity = f
+                .severity
+                .map(|s| format!(" ({s:?})").to_lowercase())
+                .unwrap_or_default();
+            let _ = writeln!(details, "  {} finding{severity}: {}", r.engine, f.message);
         }
         for g in r
             .goals
@@ -389,6 +393,7 @@ mod tests {
                             kind: testarena_core::FindingKind::BlockedNavigation,
                             step: 2,
                             message: "navigation to https://ads.example/ blocked".into(),
+                            severity: None,
                         }],
                         ..GoalResult::not_run("Check out", Verdict::Pass, "ok")
                     },
