@@ -167,6 +167,9 @@ async fn run(
     let model = testarena_ai::provider_from_spec(spec, |k| {
         keychain::credential(k, env, &keychain::Keychain)
     })?;
+    let model_name = &model.name().to_string();
+    // Fail before launching anything when a cost cap cannot be checked.
+    let cost_limit = plan.cost_limit(model_name).map_err(anyhow::Error::msg)?;
     let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
     let script = match script {
         Some(path) if path.is_file() => path,
@@ -183,9 +186,6 @@ async fn run(
         artifacts: Some(run_dir.clone()),
     };
 
-    let model_name = &model.name().to_string();
-    // Fail before launching anything when a cost cap cannot be checked.
-    let cost_limit = plan.cost_limit(model_name).map_err(anyhow::Error::msg)?;
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
         "Running \"{}\" with {} on {} in {}",
