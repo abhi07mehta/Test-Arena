@@ -7,7 +7,9 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use testarena_core::{history, keychain, rundir};
-use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
+use testarena_core::{
+    run_plan, usage_line, BrowserResult, Plan, Progress, ProgressSink, RunOptions, RunReport,
+};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{Engine, SidecarDriver, Viewport};
 
@@ -253,6 +255,36 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Prints one line per finished goal to stderr while a run is going, so long
+/// runs show signs of life; the summary table on stdout comes at the end.
+fn progress_printer(goals: usize) -> ProgressSink {
+    ProgressSink::new(move |event| {
+        if let Some(line) = progress_line(&event, goals) {
+            eprintln!("{line}");
+        }
+    })
+}
+
+fn progress_line(event: &Progress, goals: usize) -> Option<String> {
+    match event {
+        Progress::GoalFinished {
+            engine,
+            goal_index,
+            verdict,
+            reason,
+        } => Some(format!(
+            "  {engine:<8} goal {}/{goals} {}: {reason}",
+            goal_index + 1,
+            format!("{verdict:?}").to_uppercase()
+        )),
+        Progress::BrowserFinished {
+            engine,
+            error: Some(e),
+        } => Some(format!("  {engine:<8} error: {e}")),
+        _ => None,
+    }
+}
+
 async fn run(args: RunArgs) -> Result<()> {
     let RunArgs {
         plan: plan_path,
@@ -301,6 +333,7 @@ async fn run(args: RunArgs) -> Result<()> {
         artifacts: Some(run_dir.clone()),
         video,
         trace,
+        progress: Some(progress_printer(plan.goals.len())),
     };
     if (trace || plan.evidence.trace) && !plan.secrets.is_empty() {
         eprintln!("warning: the trace records what was typed, so it will contain this plan's secret values; keep it private");
@@ -518,6 +551,33 @@ mod tests {
     use testarena_ai::Verdict;
     use testarena_core::GoalResult;
     use testarena_driver::Engine;
+
+    #[test]
+    fn progress_lines_for_finished_goals_and_errors() {
+        let done = Progress::GoalFinished {
+            engine: Engine::Firefox,
+            goal_index: 1,
+            verdict: Verdict::Fail,
+            reason: "wrong total".into(),
+        };
+        assert_eq!(
+            progress_line(&done, 3).unwrap(),
+            "  firefox  goal 2/3 FAIL: wrong total"
+        );
+        let crashed = Progress::BrowserFinished {
+            engine: Engine::Webkit,
+            error: Some("could not launch".into()),
+        };
+        assert_eq!(
+            progress_line(&crashed, 3).unwrap(),
+            "  webkit   error: could not launch"
+        );
+        let ok = Progress::BrowserFinished {
+            engine: Engine::Webkit,
+            error: None,
+        };
+        assert!(progress_line(&ok, 3).is_none());
+    }
 
     #[test]
     fn summary_shows_grid_and_reasons() {

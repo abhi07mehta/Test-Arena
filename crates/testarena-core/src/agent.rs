@@ -115,7 +115,7 @@ impl GoalResult {
 }
 
 /// What a goal runs with besides the browser and the model.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct GoalEnv<'a> {
     /// Steps this goal may take.
     pub max_steps: u32,
@@ -132,6 +132,27 @@ pub struct GoalEnv<'a> {
     /// Pages already scanned for accessibility in this browser; `None`
     /// turns the scan off.
     pub audited: Option<&'a Mutex<HashSet<String>>>,
+    /// Called after each step, for live progress.
+    pub on_step: Option<&'a (dyn Fn(&StepRecord) + Send + Sync)>,
+}
+
+impl std::fmt::Debug for GoalEnv<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoalEnv")
+            .field("max_steps", &self.max_steps)
+            .field("evidence_dir", &self.evidence_dir)
+            .field("goal_index", &self.goal_index)
+            .field("explore", &self.explore)
+            .field("cost_limit", &self.cost_limit)
+            .field("on_step", &self.on_step.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+fn notify(env: &GoalEnv<'_>, steps: &[StepRecord]) {
+    if let (Some(on_step), Some(step)) = (env.on_step, steps.last()) {
+        on_step(step);
+    }
 }
 
 /// Most pages scanned for accessibility per browser.
@@ -191,6 +212,7 @@ pub async fn run_goal(
         explore,
         cost_limit,
         audited,
+        on_step: _,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
@@ -306,6 +328,7 @@ pub async fn run_goal(
                     events: obs.events,
                     locator: None,
                 });
+                notify(&env, &steps);
                 let (verdict, reason) = if explore && findings.issues() > 0 {
                     (
                         Verdict::Fail,
@@ -338,6 +361,7 @@ pub async fn run_goal(
                     events: obs.events,
                     locator: None,
                 });
+                notify(&env, &steps);
             }
             AgentDecision::Act { action, reason } => {
                 // Act: check the scope, then fill `{{NAME}}` placeholders
@@ -382,6 +406,7 @@ pub async fn run_goal(
                     events: obs.events,
                     locator: outcome.locator,
                 });
+                notify(&env, &steps);
             }
         }
     }
@@ -432,6 +457,7 @@ pub(crate) mod tests {
             explore: false,
             cost_limit: None,
             audited: None,
+            on_step: None,
         }
     }
 

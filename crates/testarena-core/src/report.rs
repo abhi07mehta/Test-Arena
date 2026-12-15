@@ -413,7 +413,7 @@ fn step_item(h: &mut String, s: &StepRecord, run_dir: &Path) {
 }
 
 /// One readable line per decision, e.g. `Click e5 — open the menu`.
-fn describe(d: &AgentDecision) -> String {
+pub(crate) fn describe(d: &AgentDecision) -> String {
     match d {
         AgentDecision::Finish { verdict, reason } => {
             format!("Finish: {} — {reason}", label(*verdict))
