@@ -1,8 +1,9 @@
-//! Running a plan's goals in one browser.
+//! Running a plan: every browser in parallel, goals in order within each.
 
 use crate::agent::{run_goal, GoalResult};
 use crate::plan::Plan;
 use serde::Serialize;
+use std::sync::Arc;
 use testarena_ai::{ModelProvider, Verdict};
 use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
 
@@ -124,6 +125,45 @@ pub async fn run_browser(
     result
 }
 
+/// Run `plan` in all its browsers at once, one tokio task per engine.
+///
+/// Results come back in the plan's browser order. A task that panics is
+/// reported as a browser error rather than taking the whole run down.
+pub async fn run_plan(
+    driver: Arc<dyn BrowserDriver>,
+    model: Arc<dyn ModelProvider>,
+    plan: Arc<Plan>,
+    opts: RunOptions,
+) -> Vec<BrowserResult> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, engine) in plan.browsers.iter().copied().enumerate() {
+        let (driver, model, plan) = (driver.clone(), model.clone(), plan.clone());
+        tasks.spawn(async move {
+            let result = run_browser(driver.as_ref(), model.as_ref(), &plan, engine, opts).await;
+            (index, result)
+        });
+    }
+
+    let mut results: Vec<Option<BrowserResult>> = vec![None; plan.browsers.len()];
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((index, result)) => results[index] = Some(result),
+            Err(e) => tracing::error!("browser task failed: {e}"),
+        }
+    }
+    results
+        .into_iter()
+        .zip(&plan.browsers)
+        .map(|(r, &engine)| {
+            r.unwrap_or_else(|| BrowserResult {
+                engine,
+                goals: Vec::new(),
+                error: Some("the browser task crashed".into()),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +275,26 @@ mod tests {
         .await;
         assert!(r.error.unwrap().contains("could not launch webkit"));
         assert!(r.goals.is_empty());
+    }
+
+    #[tokio::test]
+    async fn browsers_run_in_parallel_and_keep_plan_order() {
+        // Each launch waits until all three browsers are launching, which only
+        // happens if they run concurrently; otherwise launch times out.
+        let driver = Arc::new(FakeDriver {
+            launch_barrier: Some(tokio::sync::Barrier::new(3)),
+            ..Default::default()
+        });
+        let model = Arc::new(ScriptedProvider::new((0..3).map(|_| finish(Verdict::Pass))));
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nbrowsers: [webkit, chromium, firefox]\ngoals: [a]",
+        )
+        .unwrap();
+        let results = run_plan(driver, model, Arc::new(plan), RunOptions::default()).await;
+        let engines: Vec<_> = results.iter().map(|r| r.engine).collect();
+        assert_eq!(engines, [Engine::Webkit, Engine::Chromium, Engine::Firefox]);
+        for r in &results {
+            assert!(r.passed(), "{r:?}");
+        }
     }
 }

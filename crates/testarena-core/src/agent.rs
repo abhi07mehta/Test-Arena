@@ -130,11 +130,17 @@ pub(crate) mod tests {
         pub launches: Mutex<u32>,
         pub closes: Mutex<u32>,
         pub fail_launch: bool,
+        pub launch_barrier: Option<tokio::sync::Barrier>,
     }
 
     #[async_trait]
     impl BrowserDriver for FakeDriver {
         async fn launch(&self, _: LaunchOptions) -> Result<SessionId, DriverError> {
+            if let Some(barrier) = &self.launch_barrier {
+                tokio::time::timeout(std::time::Duration::from_secs(5), barrier.wait())
+                    .await
+                    .map_err(|_| DriverError::Remote("launches did not overlap".into()))?;
+            }
             if self.fail_launch {
                 return Err(DriverError::Remote("browser not installed".into()));
             }
