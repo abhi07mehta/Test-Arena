@@ -185,6 +185,17 @@ pub fn resolve_spec_paths(spec: &str, base: &std::path::Path) -> String {
     }
 }
 
+/// Settings and keys the model providers read. They belong to the person
+/// running Test-Arena, so plans cannot ask for them as secrets: a plan could
+/// otherwise have the agent type the user's API key into the site under test.
+pub const PROVIDER_SETTINGS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OLLAMA_HOST",
+];
+
 /// A source of agent decisions: a hosted model, a local model, or a script.
 #[async_trait]
 pub trait ModelProvider: Send + Sync {

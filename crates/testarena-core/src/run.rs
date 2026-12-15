@@ -360,8 +360,9 @@ mod tests {
         )
         .await;
         assert!(r.error.is_none(), "{:?}", r.error);
-        // $0.40, $0.80, then $1.20 >= $1.00: three calls, then stop.
-        assert_eq!(model.usage().calls, 3);
+        // After $0.40 and $0.80, a third call at the $0.40 average would
+        // make $1.20 >= $1.00, so the run stops before making it.
+        assert_eq!(model.usage().calls, 2);
         assert_eq!(r.goals[0].verdict, Verdict::Blocked);
         assert!(
             r.goals[0].reason.contains("cost budget of $1.00"),

@@ -70,12 +70,22 @@ pub struct Budget {
 pub struct CostLimit {
     pub price: Price,
     pub max_usd: f64,
+    /// Browsers calling the model at the same time.
+    pub parallel: u32,
 }
 
 impl CostLimit {
-    /// True once `usage` costs at least the cap.
+    /// True when one more call from every browser, at the average cost per
+    /// call so far, would reach the cap. Stopping early this way keeps runs
+    /// under the cap unless a call costs far more than the average.
     pub fn reached(&self, usage: Usage) -> bool {
-        self.price.cost(usage) >= self.max_usd
+        let spent = self.price.cost(usage);
+        let average = if usage.calls == 0 {
+            0.0
+        } else {
+            spent / usage.calls as f64
+        };
+        spent + average * f64::from(self.parallel.max(1)) >= self.max_usd
     }
 }
 
@@ -189,6 +199,15 @@ impl Plan {
                 "secret name `{bad}` must use only letters, digits and _, and not start with a digit"
             )));
         }
+        if let Some(bad) = self
+            .secrets
+            .iter()
+            .find(|n| testarena_ai::PROVIDER_SETTINGS.contains(&n.as_str()))
+        {
+            return Err(PlanError::Invalid(format!(
+                "`{bad}` is a model provider setting, not a test secret; plans cannot use it"
+            )));
+        }
         if self.budget.max_steps == 0 {
             return Err(PlanError::Invalid(
                 "budget.max_steps must be at least 1".into(),
@@ -232,7 +251,11 @@ impl Plan {
             return Ok(None);
         };
         match self.price_for(model) {
-            Some(price) => Ok(Some(CostLimit { price, max_usd })),
+            Some(price) => Ok(Some(CostLimit {
+                price,
+                max_usd,
+                parallel: self.browsers.len() as u32,
+            })),
             None => Err(format!(
                 "budget.max_cost_usd is set but there is no built-in price for `{model}`; \
                  add budget.price: {{ input_per_mtok: …, output_per_mtok: … }} to the plan"
@@ -273,14 +296,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(limit.price.input_per_mtok, 2.0);
+        assert_eq!(limit.parallel, 1);
+        // $0.10 over 2 calls: the next ($0.05) still fits under $0.50.
         assert!(!limit.reached(Usage {
-            calls: 1,
+            calls: 2,
+            input_tokens: 50_000,
+            output_tokens: 0
+        }));
+        // $0.40 over 2 calls: the next ($0.20) would cross it.
+        assert!(limit.reached(Usage {
+            calls: 2,
             input_tokens: 200_000,
             output_tokens: 0
         }));
-        assert!(limit.reached(Usage {
-            calls: 1,
-            input_tokens: 250_000,
+        // Before the first call nothing is known; only a zero cap stops.
+        assert!(!limit.reached(Usage::default()));
+        // Three browsers reserve three calls.
+        let three = CostLimit {
+            parallel: 3,
+            ..limit
+        };
+        assert!(three.reached(Usage {
+            calls: 2,
+            input_tokens: 100_000,
             output_tokens: 0
         }));
         assert!(plan
@@ -295,6 +333,17 @@ mod tests {
         assert!(plan.cost_limit("openai/some-model").unwrap().is_some());
         plan.budget.max_cost_usd = None;
         assert_eq!(plan.cost_limit("openai/some-model"), Ok(None));
+    }
+
+    #[test]
+    fn rejects_provider_settings_as_secrets() {
+        let yaml =
+            "name: t\nbase_url: http://localhost/\nsecrets: [USER, OPENAI_API_KEY]\ngoals: [x]\n";
+        let err = Plan::from_yaml(yaml).unwrap_err().to_string();
+        assert!(
+            err.contains("`OPENAI_API_KEY` is a model provider setting"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -54,7 +54,10 @@ pub fn known_price(spec: &str) -> Option<Price> {
                 ("claude-fable-5", 10.0, 50.0),
                 ("claude-opus-5-5", 4.0, 20.0),
                 ("claude-opus-5", 5.0, 25.0),
-                ("claude-opus-4", 5.0, 25.0),
+                ("claude-opus-4", 5.0, 25.0), // 4.5 and later
+                ("claude-opus-4-0", 15.0, 75.0),
+                ("claude-opus-4-1", 15.0, 75.0),
+                ("claude-opus-4-2025", 15.0, 75.0), // dated Opus 4.0 ids
                 ("claude-sonnet-5", 2.0, 10.0),
                 ("claude-sonnet-4", 3.0, 15.0),
                 ("claude-haiku-5-5", 0.10, 0.50),
@@ -113,6 +116,24 @@ mod tests {
             10.0
         );
         assert_eq!(known_price("ollama/qwen3:8b"), Some(Price::FREE));
+        assert_eq!(
+            known_price("anthropic/claude-opus-4-1")
+                .unwrap()
+                .input_per_mtok,
+            15.0
+        );
+        assert_eq!(
+            known_price("anthropic/claude-opus-4-20250514")
+                .unwrap()
+                .output_per_mtok,
+            75.0
+        );
+        assert_eq!(
+            known_price("anthropic/claude-opus-4-6")
+                .unwrap()
+                .input_per_mtok,
+            5.0
+        );
         assert_eq!(known_price("anthropic/claude-unknown"), None);
         assert_eq!(known_price("openai/gpt-x"), None);
     }

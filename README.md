@@ -85,7 +85,7 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 
 ### Budget
 
-`budget.max_steps` caps the browser actions per browser, shared by the plan's goals. `budget.max_cost_usd` caps the estimated model spend for the whole run, across all browsers: before every model call the running total is checked, and once it reaches the cap the remaining goals stop as blocked. The run summary and report show model calls, tokens and the estimated cost.
+`budget.max_steps` caps the browser actions per browser, shared by the plan's goals. `budget.max_cost_usd` caps the estimated model spend for the whole run, across all browsers: before every model call the run checks whether one more call per browser, at the average cost so far, would reach the cap, and if so the remaining goals stop as blocked. A run can still go slightly over when a single call costs far more than the average. The run summary and report show model calls, tokens and the estimated cost.
 
 Costs are estimated from list prices built in for Anthropic models (Ollama and scripted runs cost nothing). For other models, or when prices change, give the price in US dollars per million tokens:
 

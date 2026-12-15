@@ -64,6 +64,8 @@ async fn run(
         "could not find the browser sidecar (driver/dist/index.js); build it with `cd driver && npm install && npm run build`, or set TESTARENA_DRIVER",
     )?;
     let node = std::env::var("TESTARENA_NODE").unwrap_or_else(|_| "node".into());
+    // Refuse a cost cap that cannot be checked before starting anything.
+    plan.cost_limit(model.name())?;
     let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(&node, &script)?);
 
     let started = std::time::SystemTime::now();
@@ -74,7 +76,6 @@ async fn run(
         artifacts: Some(run_dir.clone()),
     };
     let model_name = model.name().to_string();
-    plan.cost_limit(&model_name)?;
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_core(
         driver,

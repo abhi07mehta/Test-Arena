@@ -113,6 +113,12 @@ pub fn load(
 ) -> Result<Secrets> {
     let mut values = Vec::new();
     let mut missing = Vec::new();
+    if let Some(bad) = names
+        .iter()
+        .find(|n| testarena_ai::PROVIDER_SETTINGS.contains(&n.as_str()))
+    {
+        bail!("`{bad}` is a model provider setting and cannot be loaded as a plan secret");
+    }
     for name in names {
         let value = match env(&env_var(name)).filter(|v| !v.is_empty()) {
             Some(v) => Some(v),
@@ -173,6 +179,21 @@ mod tests {
         assert_eq!(
             s.fill("{{USER}} {{PASS}}").unwrap(),
             "from-env keychain-pass"
+        );
+    }
+
+    #[test]
+    fn provider_keys_are_never_plan_secrets() {
+        let store = MemoryStore::default();
+        store.set("ANTHROPIC_API_KEY", "sk-real").unwrap();
+        let err = load(&names(&["ANTHROPIC_API_KEY"]), |_| None, &store)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("model provider setting"), "{err}");
+        // The provider itself still finds its key.
+        assert_eq!(
+            credential("ANTHROPIC_API_KEY", |_| None, &store).as_deref(),
+            Some("sk-real")
         );
     }
 

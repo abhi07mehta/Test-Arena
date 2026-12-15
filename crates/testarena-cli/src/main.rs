@@ -233,7 +233,10 @@ async fn run(
     println!("\nModel use: {}", usage_line(report.usage, report.cost_usd));
     if let Some(limit) = cost_limit {
         if limit.reached(report.usage) {
-            println!("The cost budget of ${:.2} was reached.", limit.max_usd);
+            println!(
+                "Stopped calling the model near the cost budget of ${:.2}.",
+                limit.max_usd
+            );
         }
     }
     match report.write(&run_dir) {

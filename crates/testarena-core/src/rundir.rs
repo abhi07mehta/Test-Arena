@@ -37,7 +37,9 @@ fn utc(now: std::time::SystemTime) -> (i64, i64, i64, u64, u64, u64) {
 /// Create a fresh, absolute run folder under `out`.
 pub fn create_run_dir(out: &Path, now: std::time::SystemTime) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(out)?;
-    let out = out.canonicalize()?;
+    // Not canonicalize(): on Windows that gives `\\?\C:\...` paths, which
+    // many tools and terminals cannot open.
+    let out = std::path::absolute(out)?;
     let stamp = timestamp(now);
     for n in 1.. {
         let dir = if n == 1 {
