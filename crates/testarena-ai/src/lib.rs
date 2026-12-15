@@ -44,12 +44,34 @@ pub enum Verdict {
     Blocked,
 }
 
+/// How bad a reported bug is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
 /// What the model wants to do next.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum AgentDecision {
-    Act { action: Action, reason: String },
-    Finish { verdict: Verdict, reason: String },
+    Act {
+        action: Action,
+        reason: String,
+    },
+    /// Record a bug and keep testing.
+    Report {
+        bug: String,
+        #[serde(default)]
+        severity: Severity,
+    },
+    Finish {
+        verdict: Verdict,
+        reason: String,
+    },
 }
 
 /// Everything the model needs to choose the next step.
@@ -63,6 +85,9 @@ pub struct AgentContext {
     pub snapshot: String,
     /// Short descriptions of previous steps, oldest first.
     pub history: Vec<String>,
+    /// Exploration mode: no single task, find and report bugs.
+    #[serde(default)]
+    pub explore: bool,
     /// Errors the page reported since the last step (console errors, uncaught
     /// exceptions, failed or 4xx/5xx requests). Untrusted page content.
     #[serde(default)]

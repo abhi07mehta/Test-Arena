@@ -62,6 +62,10 @@ goals:
   - Confirm an order number is shown
 ```
 
+### Exploration mode
+
+Set `mode: explore` and the agent roams the site like a curious tester instead of following goals, trying pages, controls and forms and reporting every bug it finds ([example](examples/plans/explore.yaml)). Goals become optional focus areas that share the step budget. Uncaught page errors and HTTP 5xx responses are recorded as findings automatically. A browser passes only if nothing broken was found.
+
 ### Models
 
 `model` is `provider/model-name`. API keys come from environment variables, never from the plan.

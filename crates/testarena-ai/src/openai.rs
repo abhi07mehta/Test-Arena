@@ -194,6 +194,7 @@ mod tests {
             snapshot: "- link \"Pricing\"".into(),
             history: vec![],
             events: vec![],
+            explore: false,
         }
     }
 

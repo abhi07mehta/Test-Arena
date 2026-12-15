@@ -1,7 +1,7 @@
 //! Running a plan: every browser in parallel, goals in order within each.
 
 use crate::agent::{run_goal, GoalEnv, GoalResult};
-use crate::plan::Plan;
+use crate::plan::{Mode, Plan};
 use crate::secrets::Secrets;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -101,8 +101,16 @@ pub async fn run_browser(
     if let Err(e) = driver.goto(&session, &plan.base_url).await {
         result.error = Some(format!("could not open {}: {e}", plan.base_url));
     } else {
+        let explore = plan.mode == Mode::Explore;
         let mut remaining = plan.budget.max_steps;
         for (goal_index, goal) in plan.goals.iter().enumerate() {
+            // Exploration always uses its whole allowance, so split what is
+            // left evenly over the focus areas still to explore.
+            let allowance = if explore {
+                (remaining / (plan.goals.len() - goal_index) as u32).max(1)
+            } else {
+                remaining
+            };
             if remaining == 0 {
                 result.goals.push(GoalResult::not_run(
                     goal,
@@ -117,11 +125,12 @@ pub async fn run_browser(
                 &session,
                 goal,
                 GoalEnv {
-                    max_steps: remaining,
+                    max_steps: allowance,
                     secrets,
                     scope: &scope,
                     evidence_dir: evidence_dir.as_deref(),
                     goal_index,
+                    explore,
                 },
             )
             .await
@@ -410,5 +419,31 @@ mod tests {
         )
         .await;
         assert!(r.goals[0].steps[0].screenshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn explore_budget_is_split_over_focus_areas() {
+        let driver = FakeDriver::default();
+        let wait = || AgentDecision::Act {
+            action: Action::Wait { ms: 1 },
+            reason: "r".into(),
+        };
+        let model = ScriptedProvider::new((0..20).map(|_| wait()));
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nmode: explore\nbudget: { max_steps: 10 }\ngoals: [Cart, Search, Account]",
+        )
+        .unwrap();
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan,
+            Engine::Chromium,
+            &RunOptions::default(),
+            &Secrets::default(),
+        )
+        .await;
+        let steps: Vec<_> = r.goals.iter().map(|g| g.steps.len()).collect();
+        assert_eq!(steps, [3, 3, 4]);
+        assert!(r.passed());
     }
 }

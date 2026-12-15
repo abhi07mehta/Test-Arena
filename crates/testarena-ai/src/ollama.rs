@@ -201,6 +201,7 @@ mod tests {
             snapshot: "- link \"Pricing\"".into(),
             history: vec![],
             events: vec![],
+            explore: false,
         };
         let body = serde_json::to_value(p.request_body(&ctx)).unwrap();
         assert_eq!(body["model"], "qwen3:8b");

@@ -24,9 +24,27 @@ pub struct Plan {
     /// Names of secrets to load from the OS keychain. Values never appear in the plan.
     #[serde(default)]
     pub secrets: Vec<String>,
-    /// Plain-English goals, tested in order.
+    /// `goals` (default) tests each goal; `explore` lets the agent roam the
+    /// site and report anything broken, with `goals` as optional focus areas.
+    #[serde(default)]
+    pub mode: Mode,
+    /// Plain-English goals, tested in order. In explore mode, optional areas
+    /// to explore one after another.
+    #[serde(default)]
     pub goals: Vec<String>,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Goals,
+    Explore,
+}
+
+/// The goal used in explore mode when the plan names no focus areas.
+pub const DEFAULT_EXPLORE_GOAL: &str =
+    "Explore the whole site like a new user and report anything broken";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
@@ -65,7 +83,10 @@ pub enum PlanError {
 
 impl Plan {
     pub fn from_yaml(text: &str) -> Result<Self, PlanError> {
-        let plan: Plan = serde_yaml::from_str(text)?;
+        let mut plan: Plan = serde_yaml::from_str(text)?;
+        if plan.mode == Mode::Explore && plan.goals.is_empty() {
+            plan.goals.push(DEFAULT_EXPLORE_GOAL.to_string());
+        }
         plan.validate()?;
         Ok(plan)
     }
@@ -83,7 +104,9 @@ impl Plan {
 
     fn validate(&self) -> Result<(), PlanError> {
         if self.goals.is_empty() {
-            return Err(PlanError::Invalid("a plan needs at least one goal".into()));
+            return Err(PlanError::Invalid(
+                "a plan needs at least one goal (or `mode: explore`)".into(),
+            ));
         }
         if self.browsers.is_empty() {
             return Err(PlanError::Invalid(
@@ -198,6 +221,35 @@ goals:
         )
         .unwrap_err();
         assert!(err.to_string().contains("more than once"));
+    }
+
+    #[test]
+    fn example_plans_are_valid() {
+        for (name, text) in [
+            ("smoke", include_str!("../../../examples/plans/smoke.yaml")),
+            (
+                "checkout",
+                include_str!("../../../examples/plans/checkout.yaml"),
+            ),
+            (
+                "explore",
+                include_str!("../../../examples/plans/explore.yaml"),
+            ),
+        ] {
+            Plan::from_yaml(text).unwrap_or_else(|e| panic!("{name}.yaml: {e}"));
+        }
+    }
+
+    #[test]
+    fn explore_mode_needs_no_goals() {
+        let plan = Plan::from_yaml("name: x\nbase_url: http://x/\nmode: explore").unwrap();
+        assert_eq!(plan.mode, Mode::Explore);
+        assert_eq!(plan.goals, [DEFAULT_EXPLORE_GOAL]);
+        let plan =
+            Plan::from_yaml("name: x\nbase_url: http://x/\nmode: explore\ngoals: [Checkout]")
+                .unwrap();
+        assert_eq!(plan.goals, ["Checkout"]);
+        assert!(Plan::from_yaml("name: x\nbase_url: http://x/").is_err());
     }
 
     #[test]

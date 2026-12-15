@@ -12,7 +12,7 @@ use crate::run::BrowserResult;
 use serde::Serialize;
 use std::fmt::Write;
 use std::path::Path;
-use testarena_ai::{Action, AgentDecision, Verdict};
+use testarena_ai::{Action, AgentDecision, Severity, Verdict};
 
 /// Bumped when the JSON shape changes incompatibly.
 pub const REPORT_VERSION: u32 = 1;
@@ -159,9 +159,13 @@ impl RunReport {
             }
             for (i, g) in b.goals.iter().enumerate() {
                 for f in &g.findings {
+                    let severity = f
+                        .severity
+                        .map(|s| format!(" <span class=\"sev\">{}</span>", severity_label(s)))
+                        .unwrap_or_default();
                     let _ = writeln!(
                         items,
-                        "<li><strong>{}</strong> <a href=\"#{}\">goal {}</a>, step {}: {}</li>",
+                        "<li><strong>{}</strong> <a href=\"#{}\">goal {}</a>, step {}:{severity} {}</li>",
                         b.engine,
                         goal_id(b, i),
                         i + 1,
@@ -269,6 +273,9 @@ fn describe(d: &AgentDecision) -> String {
         AgentDecision::Finish { verdict, reason } => {
             format!("Finish: {} — {reason}", label(*verdict))
         }
+        AgentDecision::Report { bug, severity } => {
+            format!("Reported a {} bug: {bug}", severity_label(*severity))
+        }
         AgentDecision::Act { action, reason } => {
             let what = match action {
                 Action::Click { element } => format!("Click {element}"),
@@ -280,6 +287,14 @@ fn describe(d: &AgentDecision) -> String {
             };
             format!("{what} — {reason}")
         }
+    }
+}
+
+fn severity_label(s: Severity) -> &'static str {
+    match s {
+        Severity::High => "high",
+        Severity::Medium => "medium",
+        Severity::Low => "low",
     }
 }
 
@@ -367,7 +382,7 @@ table.grid { border-collapse:collapse; width:100%; background:var(--card); borde
 .badge.pass { background:var(--pass-bg); color:var(--pass); } .badge.fail { background:var(--fail-bg); color:var(--fail); }
 .badge.blocked { background:var(--blocked-bg); color:var(--blocked); } .badge.error { background:var(--fail-bg); color:var(--fail); }
 a { color:inherit; } .grid a { text-decoration:none; } .grid a:focus-visible, summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
-.findings li { margin:4px 0; }
+.findings li { margin:4px 0; } .sev { font-size:12px; font-weight:600; text-transform:uppercase; color:var(--fail); }
 .goal { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin:12px 0; }
 .reason { margin:0 0 8px; } summary { cursor:pointer; color:var(--muted); }
 ol.steps { padding-left:24px; } .step { margin:12px 0; } .step p { margin:0; }
@@ -448,6 +463,7 @@ mod tests {
                             kind: FindingKind::BlockedNavigation,
                             step: 0,
                             message: "navigation to https://ads.example/ blocked".into(),
+                            severity: None,
                         }],
                         ..GoalResult::not_run("Pay", Verdict::Fail, "payment returned 500")
                     },
