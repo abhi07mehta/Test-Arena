@@ -149,7 +149,7 @@ Artifacts: each run folder (`test-arena-runs/<UTC timestamp>/` from the CLI) hol
 The model never sees secret values, and nothing leaves the machine except calls to the user's chosen model provider.
 
 - **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
-- **API keys.** Model provider keys also live in the keychain, never in plan files or the SQLite database.
+- **API keys.** Model provider keys can also live in the keychain (`test-arena secret set ANTHROPIC_API_KEY`); environment variables win. They never go in plan files or the SQLite database.
 - **Scope guard.** Each plan has an allow-list of origins: the `base_url` origin plus `allowed_origins`. The core refuses `navigate` actions outside it, and the sidecar (given `allowedOrigins` at launch) answers any other main-frame navigation outside it with HTTP 204 so the browser stays put; both are recorded as `blocked_navigation` findings. Subresources from other origins still load.
 - **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block; the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.
 - **Sidecar sandbox.** `page.evaluate` only runs bundled, allow-listed scripts (axe-core, web-vitals); the model cannot send arbitrary JavaScript.
@@ -204,7 +204,7 @@ Every pull request runs format, lint and tests on Linux, macOS and Windows; tagg
 
 | Workflow | Trigger | Steps |
 | --- | --- | --- |
-| `ci.yml` | Push, pull request | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, driver `npm ci && npm run build` |
+| `ci.yml` | Push, pull request | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` on Linux, macOS and Windows; sidecar build and tests in Chromium and Firefox; desktop app UI build plus `fmt`/`clippy`/`test` of `apps/desktop/src-tauri` (its own Cargo workspace) on Linux |
 | `e2e.yml` | Push to main, pull request, nightly, manual | Start the demo shop, run `demo-app/plans/e2e.yaml` in Chromium and Firefox with a scripted model (`scripted/<file>`, no API key), check `report.json` against the expected verdicts and findings, upload the run folder |
 | `release.yml` (Phase 1) | Tag `v*` | Build CLI binaries and Tauri installers, attach to a GitHub Release |
 

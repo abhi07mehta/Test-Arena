@@ -20,5 +20,11 @@ tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
 
+# The OS keychain backend for `keychain::Keychain`.
+keyring = { workspace = true, optional = true }
+
+[features]
+keychain = ["dep:keyring"]
+
 [dev-dependencies]
 tokio.workspace = true

@@ -6,6 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use testarena_core::{keychain, rundir};
 use testarena_core::{run_plan, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
@@ -110,17 +111,17 @@ async fn main() -> Result<()> {
 }
 
 fn secret(command: SecretCommand) -> Result<()> {
-    use secrets::Store;
-    let store = secrets::Keychain;
+    use testarena_core::keychain::{check_name, Keychain, Store};
+    let store = Keychain;
     match command {
         SecretCommand::Set { name } => {
-            secrets::check_name(&name)?;
+            check_name(&name)?;
             let value = secrets::read_value(&name)?;
             store.set(&name, &value)?;
             println!("saved {name} to the OS keychain");
         }
         SecretCommand::Delete { name } => {
-            secrets::check_name(&name)?;
+            check_name(&name)?;
             if store.delete(&name)? {
                 println!("deleted {name}");
             } else {
@@ -155,8 +156,11 @@ async fn run(
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
     )?;
-    let model = testarena_ai::provider_from_spec(spec, |k| std::env::var(k).ok())?;
-    let secrets = secrets::load(&plan.secrets, |k| std::env::var(k).ok(), &secrets::Keychain)?;
+    let env = |k: &str| std::env::var(k).ok();
+    let model = testarena_ai::provider_from_spec(spec, |k| {
+        keychain::credential(k, env, &keychain::Keychain)
+    })?;
+    let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
     if !script.exists() {
         bail!(
             "sidecar not found at {} — build it with `cd driver && npm install && npm run build`",
@@ -165,7 +169,7 @@ async fn run(
     }
     let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, script)?);
     let started = std::time::SystemTime::now();
-    let run_dir = create_run_dir(out, started)?;
+    let run_dir = rundir::create_run_dir(out, started)?;
     let opts = RunOptions {
         headless: !headed,
         viewport: Viewport::DESKTOP,
@@ -194,7 +198,7 @@ async fn run(
     let report = RunReport::new(
         &plan,
         model_name,
-        iso8601(started),
+        rundir::iso8601(started),
         started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
         results,
     );
@@ -210,58 +214,6 @@ async fn run(
     }
     println!("all goals passed in {} browser(s)", results.len());
     Ok(())
-}
-
-/// `YYYYMMDD-HHMMSS` in UTC, for folder names.
-fn timestamp(now: std::time::SystemTime) -> String {
-    let (y, mo, d, h, mi, s) = utc(now);
-    format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
-}
-
-/// `YYYY-MM-DDTHH:MM:SSZ`.
-fn iso8601(now: std::time::SystemTime) -> String {
-    let (y, mo, d, h, mi, s) = utc(now);
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
-}
-
-/// UTC calendar fields: year, month, day, hour, minute, second.
-fn utc(now: std::time::SystemTime) -> (i64, i64, i64, u64, u64, u64) {
-    let secs = now
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day, rem / 3_600, rem % 3_600 / 60, rem % 60)
-}
-
-/// Create a fresh, absolute run folder under `out`.
-fn create_run_dir(out: &Path, now: std::time::SystemTime) -> Result<PathBuf> {
-    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
-    let out = out.canonicalize()?;
-    let stamp = timestamp(now);
-    for n in 1.. {
-        let dir = if n == 1 {
-            out.join(&stamp)
-        } else {
-            out.join(format!("{stamp}-{n}"))
-        };
-        match std::fs::create_dir(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
-        }
-    }
-    unreachable!()
 }
 
 fn verdict_label(v: testarena_ai::Verdict) -> &'static str {
@@ -421,27 +373,6 @@ mod tests {
             s.contains("chromium finding: navigation to https://ads.example/ blocked"),
             "{s}"
         );
-    }
-
-    #[test]
-    fn timestamps_are_utc_and_sortable() {
-        let at = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        assert_eq!(timestamp(at(0)), "19700101-000000");
-        assert_eq!(timestamp(at(951_782_400)), "20000229-000000");
-        assert_eq!(timestamp(at(1_797_340_335)), "20261215-131215");
-        assert_eq!(iso8601(at(1_797_340_335)), "2026-12-15T13:12:15Z");
-    }
-
-    #[test]
-    fn run_dirs_never_collide() {
-        let out = std::env::temp_dir().join(format!("testarena-runs-{}", std::process::id()));
-        let now = std::time::SystemTime::now();
-        let a = create_run_dir(&out, now).unwrap();
-        let b = create_run_dir(&out, now).unwrap();
-        assert_ne!(a, b);
-        assert!(a.is_absolute() && a.is_dir() && b.is_dir());
-        assert!(b.to_string_lossy().ends_with("-2"));
-        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]

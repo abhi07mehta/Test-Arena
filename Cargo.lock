@@ -1887,7 +1887,6 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
- "keyring",
  "rpassword",
  "testarena-ai",
  "testarena-core",
@@ -1902,6 +1901,7 @@ name = "testarena-core"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "keyring",
  "serde",
  "serde_json",
  "serde_yaml",
