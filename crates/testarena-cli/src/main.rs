@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use testarena_core::{run_plan, BrowserResult, Plan, RunOptions};
+use testarena_core::{run_plan, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
 
@@ -164,18 +164,20 @@ async fn run(
         );
     }
     let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, script)?);
-    let run_dir = create_run_dir(out, std::time::SystemTime::now())?;
+    let started = std::time::SystemTime::now();
+    let run_dir = create_run_dir(out, started)?;
     let opts = RunOptions {
         headless: !headed,
         viewport: Viewport::DESKTOP,
         artifacts: Some(run_dir.clone()),
     };
 
+    let model_name = &model.name().to_string();
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
         "Running \"{}\" with {} on {} in {}",
         plan.name,
-        model.name(),
+        model_name,
         plan.base_url,
         engines.join(", ")
     );
@@ -188,7 +190,19 @@ async fn run(
     )
     .await;
     print!("{}", summary(&plan, &results));
-    println!("\nEvidence: {}", run_dir.display());
+
+    let report = RunReport::new(
+        &plan,
+        model_name,
+        iso8601(started),
+        started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
+        results,
+    );
+    match report.write(&run_dir) {
+        Ok(()) => println!("\nReport: {}", run_dir.join("report.html").display()),
+        Err(e) => eprintln!("\ncould not write the report to {}: {e}", run_dir.display()),
+    }
+    let results = report.browsers;
 
     let failed = results.iter().filter(|r| !r.passed()).count();
     if failed > 0 {
@@ -198,8 +212,20 @@ async fn run(
     Ok(())
 }
 
-/// `YYYYMMDD-HHMMSS` in UTC.
+/// `YYYYMMDD-HHMMSS` in UTC, for folder names.
 fn timestamp(now: std::time::SystemTime) -> String {
+    let (y, mo, d, h, mi, s) = utc(now);
+    format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`.
+fn iso8601(now: std::time::SystemTime) -> String {
+    let (y, mo, d, h, mi, s) = utc(now);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+}
+
+/// UTC calendar fields: year, month, day, hour, minute, second.
+fn utc(now: std::time::SystemTime) -> (i64, i64, i64, u64, u64, u64) {
     let secs = now
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -215,12 +241,7 @@ fn timestamp(now: std::time::SystemTime) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
-        rem / 3_600,
-        rem % 3_600 / 60,
-        rem % 60
-    )
+    (year, month, day, rem / 3_600, rem % 3_600 / 60, rem % 60)
 }
 
 /// Create a fresh, absolute run folder under `out`.
@@ -403,6 +424,7 @@ mod tests {
         assert_eq!(timestamp(at(0)), "19700101-000000");
         assert_eq!(timestamp(at(951_782_400)), "20000229-000000");
         assert_eq!(timestamp(at(1_797_340_335)), "20261215-131215");
+        assert_eq!(iso8601(at(1_797_340_335)), "2026-12-15T13:12:15Z");
     }
 
     #[test]

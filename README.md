@@ -89,7 +89,7 @@ The agent writes `{{TEST_USER_PASSWORD}}`; the value is filled in only when the 
 
 ### Evidence
 
-Each run gets a folder, `test-arena-runs/<timestamp>/` by default (`--out` to change it), with one screenshot per step per browser (`chromium/g01-s03.png` = goal 1, step 3). Console errors, uncaught exceptions, failed requests and 4xx/5xx responses are recorded with each step and shown to the agent. Screenshots show the page as it is, including any text typed into visible fields; password fields stay dotted.
+Each run gets a folder, `test-arena-runs/<timestamp>/` by default (`--out` to change it), with `report.html` (a single self-contained file with verdicts, findings, every step and embedded screenshots; open it in any browser or attach it to a bug), `report.json` (the same data for tools), and one screenshot per step per browser (`chromium/g01-s03.png` = goal 1, step 3). Console errors, uncaught exceptions, failed requests and 4xx/5xx responses are recorded with each step and shown to the agent. Screenshots show the page as it is, including any text typed into visible fields; password fields stay dotted.
 
 ## Repository layout
 
