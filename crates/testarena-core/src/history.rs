@@ -326,6 +326,8 @@ mod tests {
             vec![BrowserResult {
                 engine: Engine::Chromium,
                 viewport: Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals,
                 error: None,
             }],

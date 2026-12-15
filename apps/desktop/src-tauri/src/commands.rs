@@ -76,6 +76,8 @@ async fn run(
         headless: !headed,
         viewport: None,
         artifacts: Some(run_dir.clone()),
+        video: false,
+        trace: false,
     };
     let model_name = model.name().to_string();
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);

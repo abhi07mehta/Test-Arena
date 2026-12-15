@@ -39,29 +39,7 @@ enum Command {
     /// Run a plan: the AI agent works through each goal in each browser.
     ///
     /// Exits with a non-zero code when any goal does not pass.
-    Run {
-        plan: PathBuf,
-        /// Show the browser windows.
-        #[arg(long)]
-        headed: bool,
-        /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
-        #[arg(long, value_parser = Viewport::parse)]
-        viewport: Option<Viewport>,
-        /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
-        #[arg(long)]
-        model: Option<String>,
-        /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
-        #[arg(long, default_value = "test-arena-runs")]
-        out: PathBuf,
-        /// Path to the built sidecar entry point. By default `driver/dist/index.js`
-        /// is looked up from the working directory and from this executable's folder
-        /// (or set TESTARENA_DRIVER).
-        #[arg(long)]
-        driver: Option<PathBuf>,
-        /// Node executable to run the sidecar with.
-        #[arg(long, default_value = "node")]
-        node: String,
-    },
+    Run(RunArgs),
     /// Turn a passing run into a Playwright test (`*.spec.ts`).
     ///
     /// Uses the element locators recorded during the run. Secrets become
@@ -101,6 +79,37 @@ enum Command {
     Doctor,
 }
 
+#[derive(clap::Args)]
+struct RunArgs {
+    plan: PathBuf,
+    /// Show the browser windows.
+    #[arg(long)]
+    headed: bool,
+    /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
+    #[arg(long, value_parser = Viewport::parse)]
+    viewport: Option<Viewport>,
+    /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
+    #[arg(long)]
+    model: Option<String>,
+    /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
+    #[arg(long, default_value = "test-arena-runs")]
+    out: PathBuf,
+    /// Path to the built sidecar entry point. By default `driver/dist/index.js`
+    /// is looked up from the working directory and from this executable's folder
+    /// (or set TESTARENA_DRIVER).
+    #[arg(long)]
+    driver: Option<PathBuf>,
+    /// Node executable to run the sidecar with.
+    #[arg(long, default_value = "node")]
+    node: String,
+    /// Record a video of each browser (`<engine>/video.webm`), whatever the plan says.
+    #[arg(long)]
+    video: bool,
+    /// Record a Playwright trace of each browser (`<engine>/trace.zip`), whatever the plan says.
+    #[arg(long)]
+    trace: bool,
+}
+
 #[derive(Subcommand)]
 enum SecretCommand {
     /// Store a secret. Prompts for the value (hidden), or reads one line from stdin.
@@ -130,26 +139,7 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
-        Command::Run {
-            plan,
-            headed,
-            viewport,
-            model,
-            out,
-            driver,
-            node,
-        } => {
-            run(
-                &plan,
-                headed,
-                viewport,
-                model.as_deref(),
-                &out,
-                driver,
-                &node,
-            )
-            .await
-        }
+        Command::Run(args) => run(args).await,
         Command::Export { run, browser, out } => export(&run, browser, out),
         Command::History { plan, out, limit } => list_history(plan.as_deref(), &out, limit),
         Command::Secret { command } => secret(command),
@@ -260,15 +250,20 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn run(
-    plan_path: &Path,
-    headed: bool,
-    viewport: Option<Viewport>,
-    model_override: Option<&str>,
-    out: &Path,
-    script: Option<PathBuf>,
-    node: &str,
-) -> Result<()> {
+async fn run(args: RunArgs) -> Result<()> {
+    let RunArgs {
+        plan: plan_path,
+        headed,
+        viewport,
+        model: model_override,
+        out,
+        driver: script,
+        node,
+        video,
+        trace,
+    } = args;
+    let (plan_path, out, node) = (plan_path.as_path(), out.as_path(), node.as_str());
+    let model_override = model_override.as_deref();
     let plan = Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
@@ -296,7 +291,12 @@ async fn run(
         headless: !headed,
         viewport,
         artifacts: Some(run_dir.clone()),
+        video,
+        trace,
     };
+    if (trace || plan.evidence.trace) && !plan.secrets.is_empty() {
+        eprintln!("warning: the trace records what was typed, so it will contain this plan's secret values; keep it private");
+    }
 
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
@@ -499,6 +499,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Chromium,
                 viewport: Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult {
@@ -516,6 +518,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Firefox,
                 viewport: Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult::not_run("Check out", Verdict::Fail, "button does nothing"),
@@ -543,6 +547,8 @@ mod tests {
         let results = vec![BrowserResult {
             engine: Engine::Chromium,
             viewport: Viewport::DESKTOP,
+            video: None,
+            trace: None,
             goals: vec![],
             error: Some("could not launch chromium".into()),
         }];

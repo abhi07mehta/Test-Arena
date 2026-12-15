@@ -2,7 +2,7 @@
 
 use crate::{
     A11yViolation, Action, ActionOutcome, BrowserDriver, DriverError, LaunchOptions, Observation,
-    SessionId,
+    SessionArtifacts, SessionId,
 };
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -184,11 +184,16 @@ impl BrowserDriver for SidecarDriver {
         .await
     }
 
-    async fn close(&self, session: &SessionId) -> Result<(), DriverError> {
-        let _: Value = self
-            .call("session.close", json!({ "sessionId": session.0 }))
-            .await?;
-        Ok(())
+    async fn close(
+        &self,
+        session: &SessionId,
+        trace_path: Option<&Path>,
+    ) -> Result<SessionArtifacts, DriverError> {
+        let mut params = json!({ "sessionId": session.0 });
+        if let Some(path) = trace_path {
+            params["tracePath"] = json!(path.to_string_lossy());
+        }
+        self.call("session.close", params).await
     }
 
     async fn audit_accessibility(

@@ -509,9 +509,16 @@ pub(crate) mod tests {
                 locator: None,
             })
         }
-        async fn close(&self, _: &SessionId) -> Result<(), DriverError> {
+        async fn close(
+            &self,
+            _: &SessionId,
+            trace_path: Option<&Path>,
+        ) -> Result<testarena_driver::SessionArtifacts, DriverError> {
             *self.closes.lock().unwrap() += 1;
-            Ok(())
+            Ok(testarena_driver::SessionArtifacts {
+                video: None,
+                trace: trace_path.map(Path::to_path_buf),
+            })
         }
 
         async fn audit_accessibility(

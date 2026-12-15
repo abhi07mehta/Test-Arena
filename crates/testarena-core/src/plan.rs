@@ -25,6 +25,10 @@ pub struct Plan {
     /// Automatic checks run on every page the agent visits.
     #[serde(default)]
     pub checks: Checks,
+    /// Extra evidence to record per browser. Both are off by default: they
+    /// are large and can contain whatever the pages showed, secrets included.
+    #[serde(default)]
+    pub evidence: Evidence,
     /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
     /// separate login domain. Navigation anywhere else is blocked.
     #[serde(default)]
@@ -66,6 +70,17 @@ pub struct Budget {
     /// price or when list prices change.
     #[serde(default)]
     pub price: Option<Price>,
+}
+
+/// Recordings kept in each browser's run folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    /// `video.webm` of the whole session.
+    #[serde(default)]
+    pub video: bool,
+    /// Playwright `trace.zip` (open with `npx playwright show-trace`).
+    #[serde(default)]
+    pub trace: bool,
 }
 
 /// Automatic checks; all on by default.
@@ -290,6 +305,15 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evidence_defaults_off() {
+        let base = "name: t\nbase_url: http://localhost/\ngoals: [x]\n";
+        assert_eq!(Plan::from_yaml(base).unwrap().evidence, Evidence::default());
+        let on = format!("{base}evidence: {{ video: true, trace: true }}\n");
+        let e = Plan::from_yaml(&on).unwrap().evidence;
+        assert!(e.video && e.trace);
+    }
 
     #[test]
     fn accessibility_checks_default_on() {

@@ -303,6 +303,8 @@ mod tests {
             vec![BrowserResult {
                 engine: Engine::Webkit,
                 viewport: Viewport::PHONE,
+                video: None,
+                trace: None,
                 goals: vec![GoalResult {
                     goal: "log in".into(),
                     verdict,

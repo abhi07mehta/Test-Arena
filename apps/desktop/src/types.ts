@@ -33,6 +33,8 @@ export interface GoalResult {
 export interface BrowserResult {
   engine: Engine;
   viewport: { width: number; height: number; mobile: boolean };
+  video?: string;
+  trace?: string;
   goals: GoalResult[];
   error: string | null;
 }

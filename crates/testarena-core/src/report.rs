@@ -322,6 +322,22 @@ fn browser_section(h: &mut String, b: &BrowserResult, run_dir: &Path) {
     if let Some(e) = &b.error {
         let _ = writeln!(h, "<p class=\"error-text\">Error: {}</p>", esc(e));
     }
+    // Links, not embeds: the page's CSP allows no media, and traces open in
+    // Playwright's trace viewer.
+    let mut files = Vec::new();
+    if let Some(v) = &b.video {
+        files.push(format!("<a href=\"{}\">Video</a>", esc(v)));
+    }
+    if let Some(t) = &b.trace {
+        files.push(format!(
+            "<a href=\"{}\">Trace</a> (open with <code>npx playwright show-trace {}</code>)",
+            esc(t),
+            esc(t)
+        ));
+    }
+    if !files.is_empty() {
+        let _ = writeln!(h, "<p class=\"muted\">{}</p>", files.join(" · "));
+    }
     for (i, g) in b.goals.iter().enumerate() {
         goal_section(h, b, i, g, run_dir);
     }
@@ -532,6 +548,8 @@ mod tests {
         let a11y = |engine| BrowserResult {
             engine,
             viewport: testarena_driver::Viewport::DESKTOP,
+            video: None,
+            trace: None,
             goals: vec![GoalResult {
                 goal: "g".into(),
                 verdict: Verdict::Pass,
@@ -646,6 +664,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Chromium,
                 viewport: testarena_driver::Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult {
                         steps: vec![step(
@@ -674,6 +694,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Firefox,
                 viewport: testarena_driver::Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![],
                 error: Some("could not launch firefox".into()),
             },
