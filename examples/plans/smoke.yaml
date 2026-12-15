@@ -3,6 +3,8 @@
 name: Smoke test
 base_url: https://example.com
 browsers: [chromium, firefox]
+# provider/model. Needs ANTHROPIC_API_KEY; for a local model use e.g. ollama/qwen3:8b.
+model: anthropic/claude-sonnet-5-5
 budget:
   max_steps: 10
 goals:

@@ -1066,6 +1066,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "testarena-ai",
  "testarena-core",
  "testarena-driver",
  "tokio",

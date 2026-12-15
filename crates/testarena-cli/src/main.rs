@@ -3,8 +3,8 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
-use testarena_core::Plan;
-use testarena_driver::{BrowserDriver, LaunchOptions, SidecarDriver, Viewport};
+use testarena_core::{run_browser, BrowserResult, Plan, RunOptions};
+use testarena_driver::{SidecarDriver, Viewport};
 
 const EXAMPLE_PLAN: &str = include_str!("../../../examples/plans/smoke.yaml");
 
@@ -29,14 +29,17 @@ enum Command {
     },
     /// Check that a plan file is valid.
     Validate { plan: PathBuf },
-    /// Open the plan's base URL in each browser and report what loaded.
+    /// Run a plan: the AI agent works through each goal in each browser.
     ///
-    /// Phase 0 smoke run: the AI agent loop is wired in Phase 1.
+    /// Exits with a non-zero code when any goal does not pass.
     Run {
         plan: PathBuf,
         /// Show the browser windows.
         #[arg(long)]
         headed: bool,
+        /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
+        #[arg(long)]
+        model: Option<String>,
         /// Path to the built sidecar entry point.
         #[arg(long, default_value = "driver/dist/index.js")]
         driver: PathBuf,
@@ -72,9 +75,10 @@ async fn main() -> Result<()> {
         Command::Run {
             plan,
             headed,
+            model,
             driver,
             node,
-        } => run(&plan, headed, &driver, &node).await,
+        } => run(&plan, headed, model.as_deref(), &driver, &node).await,
         Command::Doctor => doctor(),
     }
 }
@@ -91,8 +95,18 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn run(plan_path: &Path, headed: bool, script: &Path, node: &str) -> Result<()> {
+async fn run(
+    plan_path: &Path,
+    headed: bool,
+    model_override: Option<&str>,
+    script: &Path,
+    node: &str,
+) -> Result<()> {
     let plan = Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
+    let spec = model_override.or(plan.model.as_deref()).context(
+        "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
+    )?;
+    let model = testarena_ai::provider_from_spec(spec, |k| std::env::var(k).ok())?;
     if !script.exists() {
         bail!(
             "sidecar not found at {} — build it with `cd driver && npm install && npm run build`",
@@ -100,42 +114,42 @@ async fn run(plan_path: &Path, headed: bool, script: &Path, node: &str) -> Resul
         );
     }
     let driver = SidecarDriver::spawn(node, script)?;
-    let mut failures = 0;
+    let opts = RunOptions {
+        headless: !headed,
+        viewport: Viewport::DESKTOP,
+    };
 
+    println!(
+        "Running \"{}\" with {} on {}",
+        plan.name,
+        model.name(),
+        plan.base_url
+    );
+    let mut results = Vec::new();
     for engine in &plan.browsers {
-        let session = driver
-            .launch(LaunchOptions {
-                engine: *engine,
-                headless: !headed,
-                viewport: Viewport::DESKTOP,
-            })
-            .await
-            .with_context(|| format!("launching {engine}"))?;
-        let result: Result<_, testarena_driver::DriverError> = async {
-            driver.goto(&session, &plan.base_url).await?;
-            driver.observe(&session).await
-        }
-        .await;
-        driver.close(&session).await.ok();
-
-        match result {
-            Ok(obs) => {
-                println!("{engine:<9} loaded \"{}\" ({})", obs.title, obs.url);
-                for event in &obs.events {
-                    println!("          {}: {}", event.kind, event.message);
-                }
-            }
-            Err(e) => {
-                failures += 1;
-                println!("{engine:<9} FAILED: {e}");
-            }
-        }
+        let result = run_browser(&driver, model.as_ref(), &plan, *engine, opts).await;
+        print_browser(&result);
+        results.push(result);
     }
 
-    if failures > 0 {
-        bail!("{failures} browser(s) failed");
+    let failed = results.iter().filter(|r| !r.passed()).count();
+    if failed > 0 {
+        bail!("{failed} of {} browser(s) did not pass", results.len());
     }
+    println!("all goals passed in {} browser(s)", results.len());
     Ok(())
+}
+
+fn print_browser(r: &BrowserResult) {
+    println!("\n{} ({} step(s))", r.engine, r.steps());
+    for g in &r.goals {
+        let verdict = format!("{:?}", g.verdict).to_uppercase();
+        println!("  {verdict:<7} {}", g.goal);
+        println!("          {}", g.reason);
+    }
+    if let Some(e) = &r.error {
+        println!("  ERROR   {e}");
+    }
 }
 
 fn doctor() -> Result<()> {

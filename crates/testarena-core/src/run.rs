@@ -1,0 +1,239 @@
+//! Running a plan's goals in one browser.
+
+use crate::agent::{run_goal, GoalResult};
+use crate::plan::Plan;
+use serde::Serialize;
+use testarena_ai::{ModelProvider, Verdict};
+use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
+
+/// Options that come from the command line or the app, not the plan.
+#[derive(Debug, Clone, Copy)]
+pub struct RunOptions {
+    pub headless: bool,
+    pub viewport: Viewport,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            headless: true,
+            viewport: Viewport::DESKTOP,
+        }
+    }
+}
+
+/// Everything that happened in one browser.
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserResult {
+    pub engine: Engine,
+    /// One entry per plan goal, in plan order.
+    pub goals: Vec<GoalResult>,
+    /// Set when the browser could not be launched or the run broke down.
+    pub error: Option<String>,
+}
+
+impl BrowserResult {
+    /// True when the browser ran and every goal passed.
+    pub fn passed(&self) -> bool {
+        self.error.is_none() && self.goals.iter().all(|g| g.verdict == Verdict::Pass)
+    }
+
+    /// Steps taken across all goals.
+    pub fn steps(&self) -> usize {
+        self.goals.iter().map(|g| g.steps.len()).sum()
+    }
+}
+
+/// Run every goal of `plan`, in order, in one `engine` session.
+///
+/// The browser opens `base_url` once; goals then run one after another in the
+/// same session, so a "log in" goal leaves the next goal logged in. The plan's
+/// step budget is shared by all goals; goals left when it runs out are
+/// reported as blocked.
+pub async fn run_browser(
+    driver: &dyn BrowserDriver,
+    model: &dyn ModelProvider,
+    plan: &Plan,
+    engine: Engine,
+    opts: RunOptions,
+) -> BrowserResult {
+    let mut result = BrowserResult {
+        engine,
+        goals: Vec::new(),
+        error: None,
+    };
+
+    let session = match driver
+        .launch(LaunchOptions {
+            engine,
+            headless: opts.headless,
+            viewport: opts.viewport,
+        })
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            result.error = Some(format!("could not launch {engine}: {e}"));
+            return result;
+        }
+    };
+
+    if let Err(e) = driver.goto(&session, &plan.base_url).await {
+        result.error = Some(format!("could not open {}: {e}", plan.base_url));
+    } else {
+        let mut remaining = plan.budget.max_steps;
+        for goal in &plan.goals {
+            if remaining == 0 {
+                result.goals.push(GoalResult::not_run(
+                    goal,
+                    Verdict::Blocked,
+                    "step budget spent on earlier goals",
+                ));
+                continue;
+            }
+            match run_goal(driver, model, &session, goal, remaining).await {
+                Ok(g) => {
+                    remaining = remaining.saturating_sub(g.steps.len() as u32);
+                    result.goals.push(g);
+                }
+                Err(e) => {
+                    // The model or the browser broke down; the rest cannot run.
+                    result.error = Some(e.to_string());
+                    result.goals.push(GoalResult::not_run(
+                        goal,
+                        Verdict::Blocked,
+                        &format!("run error: {e}"),
+                    ));
+                    break;
+                }
+            }
+        }
+        // Goals skipped after a run error still get a row.
+        for goal in plan.goals.iter().skip(result.goals.len()) {
+            result.goals.push(GoalResult::not_run(
+                goal,
+                Verdict::Blocked,
+                "not run after an earlier error",
+            ));
+        }
+    }
+
+    if let Err(e) = driver.close(&session).await {
+        tracing::warn!(%engine, "closing session failed: {e}");
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tests::FakeDriver;
+    use testarena_ai::{Action, AgentDecision, ScriptedProvider};
+
+    fn plan(max_steps: u32, goals: &[&str]) -> Plan {
+        let goals = goals
+            .iter()
+            .map(|g| format!("  - {g}\n"))
+            .collect::<String>();
+        Plan::from_yaml(&format!(
+            "name: t\nbase_url: http://localhost/\nbudget: {{ max_steps: {max_steps} }}\ngoals:\n{goals}"
+        ))
+        .unwrap()
+    }
+
+    fn click() -> AgentDecision {
+        AgentDecision::Act {
+            action: Action::Click {
+                element: "e1".into(),
+            },
+            reason: "r".into(),
+        }
+    }
+
+    fn finish(verdict: Verdict) -> AgentDecision {
+        AgentDecision::Finish {
+            verdict,
+            reason: "done".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn runs_goals_in_order_in_one_session() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([click(), finish(Verdict::Pass), finish(Verdict::Fail)]);
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(10, &["first", "second"]),
+            Engine::Chromium,
+            RunOptions::default(),
+        )
+        .await;
+        assert!(r.error.is_none());
+        assert_eq!(r.goals.len(), 2);
+        assert_eq!(r.goals[0].goal, "first");
+        assert_eq!(r.goals[0].verdict, Verdict::Pass);
+        assert_eq!(r.goals[1].verdict, Verdict::Fail);
+        assert!(!r.passed());
+        assert_eq!(*driver.launches.lock().unwrap(), 1);
+        assert_eq!(*driver.closes.lock().unwrap(), 1);
+        assert_eq!(
+            driver.visited.lock().unwrap().as_slice(),
+            ["http://localhost/"]
+        );
+    }
+
+    #[tokio::test]
+    async fn step_budget_is_shared_across_goals() {
+        let driver = FakeDriver::default();
+        // The first goal clicks forever and eats the whole budget.
+        let model = ScriptedProvider::new((0..10).map(|_| click()));
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(3, &["first", "second"]),
+            Engine::Firefox,
+            RunOptions::default(),
+        )
+        .await;
+        assert_eq!(r.steps(), 3);
+        assert_eq!(r.goals[0].verdict, Verdict::Blocked);
+        assert_eq!(r.goals[1].verdict, Verdict::Blocked);
+        assert!(r.goals[1].reason.contains("budget"));
+        assert!(r.goals[1].steps.is_empty());
+    }
+
+    #[tokio::test]
+    async fn all_pass_means_passed() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([finish(Verdict::Pass), finish(Verdict::Pass)]);
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(5, &["a", "b"]),
+            Engine::Chromium,
+            RunOptions::default(),
+        )
+        .await;
+        assert!(r.passed());
+    }
+
+    #[tokio::test]
+    async fn launch_failure_is_reported() {
+        let driver = FakeDriver {
+            fail_launch: true,
+            ..Default::default()
+        };
+        let model = ScriptedProvider::new([]);
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(5, &["a"]),
+            Engine::Webkit,
+            RunOptions::default(),
+        )
+        .await;
+        assert!(r.error.unwrap().contains("could not launch webkit"));
+        assert!(r.goals.is_empty());
+    }
+}

@@ -1,8 +1,8 @@
-# Example of a full plan (the AI agent loop that executes goals lands in Phase 1).
+# Example of a full plan.
 name: Checkout
 base_url: http://localhost:3000
 browsers: [chromium, firefox, webkit]
-model: anthropic/claude-sonnet
+model: anthropic/claude-sonnet-5-5
 budget:
   max_steps: 40
   max_cost_usd: 0.50

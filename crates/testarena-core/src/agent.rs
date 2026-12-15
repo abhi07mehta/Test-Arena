@@ -24,6 +24,18 @@ pub struct GoalResult {
     pub steps: Vec<StepRecord>,
 }
 
+impl GoalResult {
+    /// A goal that never started, e.g. because the step budget ran out.
+    pub fn not_run(goal: &str, verdict: Verdict, reason: &str) -> Self {
+        Self {
+            goal: goal.to_string(),
+            verdict,
+            reason: reason.to_string(),
+            steps: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
     #[error(transparent)]
@@ -103,25 +115,34 @@ pub async fn run_goal(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use async_trait::async_trait;
     use std::sync::Mutex;
     use testarena_ai::{Action, ScriptedProvider};
     use testarena_driver::{ActionOutcome, LaunchOptions, Observation};
 
-    /// A fake browser that records actions instead of performing them.
+    /// A fake browser that records what it is asked to do.
     #[derive(Default)]
-    struct FakeDriver {
-        actions: Mutex<Vec<Action>>,
+    pub(crate) struct FakeDriver {
+        pub actions: Mutex<Vec<Action>>,
+        pub visited: Mutex<Vec<String>>,
+        pub launches: Mutex<u32>,
+        pub closes: Mutex<u32>,
+        pub fail_launch: bool,
     }
 
     #[async_trait]
     impl BrowserDriver for FakeDriver {
         async fn launch(&self, _: LaunchOptions) -> Result<SessionId, DriverError> {
+            if self.fail_launch {
+                return Err(DriverError::Remote("browser not installed".into()));
+            }
+            *self.launches.lock().unwrap() += 1;
             Ok(SessionId("fake-1".into()))
         }
-        async fn goto(&self, _: &SessionId, _: &str) -> Result<(), DriverError> {
+        async fn goto(&self, _: &SessionId, url: &str) -> Result<(), DriverError> {
+            self.visited.lock().unwrap().push(url.to_string());
             Ok(())
         }
         async fn observe(&self, _: &SessionId) -> Result<Observation, DriverError> {
@@ -140,6 +161,7 @@ mod tests {
             })
         }
         async fn close(&self, _: &SessionId) -> Result<(), DriverError> {
+            *self.closes.lock().unwrap() += 1;
             Ok(())
         }
     }

@@ -16,7 +16,7 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] OpenAI-compatible provider (also covers many hosted and local servers)
 - [x] Ollama provider (local models)
 - [x] Element refs: sidecar tags interactive elements and returns a compact snapshot with refs (`e1`, `e2`…); `page.act` resolves refs
-- [ ] Wire the agent loop into `test-arena run`: provider from the plan's `model`, API key from env var, one goal after another
+- [x] Wire the agent loop into `test-arena run`: provider from the plan's `model`, API key from env var, one goal after another
 - [ ] Run every browser in parallel (one tokio task per engine) and print a per-goal, per-browser summary
 - [ ] Secrets: `test-arena secret set NAME` stores in OS keychain (`keyring`); `{{NAME}}` placeholders filled by the driver; masked in logs and prompts
 - [ ] Origin allow-list: block navigation outside the plan's origins and record it as a finding
@@ -48,3 +48,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | OpenAI-compatible provider | [#2](https://github.com/abhi07mehta/Test-Arena/pull/2) |
 | 2026-12-15 | Ollama provider | [#3](https://github.com/abhi07mehta/Test-Arena/pull/3) |
 | 2026-12-15 | Element refs | [#4](https://github.com/abhi07mehta/Test-Arena/pull/4) |
+| 2026-12-15 | Wire the agent loop | [#5](https://github.com/abhi07mehta/Test-Arena/pull/5) |
