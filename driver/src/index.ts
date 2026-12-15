@@ -6,6 +6,7 @@
 
 import { createInterface } from "node:readline";
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
 
 type Engine = "chromium" | "firefox" | "webkit";
 
@@ -26,6 +27,11 @@ type Action =
 const engines: Record<Engine, BrowserType> = { chromium, firefox, webkit };
 const sessions = new Map<string, Session>();
 let nextSession = 1;
+
+function locate(page: Page, element: string) {
+  const ref = parseRef(element);
+  return ref ? page.locator(`aria-ref=${ref}`) : page.locator(element).first();
+}
 
 function session(id: unknown): Session {
   const s = sessions.get(String(id));
@@ -58,25 +64,27 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     return { status: response?.status() ?? null, finalUrl: page.url() };
   },
 
+  // The snapshot tags elements with refs (`[ref=e5]`, `[ref=f1e2]` inside iframes).
+  // Refs stay valid until the next observation.
   async "page.observe"(p) {
     const s = session(p.sessionId);
-    const snapshot = await s.page.locator("body").ariaSnapshot();
+    const snapshot = truncateSnapshot(await s.page.ariaSnapshot({ mode: "ai" }), p.maxChars ?? MAX_SNAPSHOT_CHARS);
     const events = s.events.splice(0, s.events.length);
     return { url: s.page.url(), title: await s.page.title(), snapshot, events, screenshot: null };
   },
 
-  // Phase 0: `element` is a Playwright selector (e.g. `role=button[name="Sign up"]`).
-  // Phase 1 switches to element refs taken from the latest observation.
+  // `element` is a ref from the latest observation (`e5`); anything else is
+  // treated as a Playwright selector, which scripted plans and tests use.
   async "page.act"(p) {
     const { page } = session(p.sessionId);
     const a = p.action as Action;
     try {
       switch (a.type) {
         case "click":
-          await page.locator(a.element).first().click({ timeout: 10_000 });
+          await locate(page, a.element).click({ timeout: 10_000 });
           break;
         case "fill":
-          await page.locator(a.element).first().fill(a.value, { timeout: 10_000 });
+          await locate(page, a.element).fill(a.value, { timeout: 10_000 });
           break;
         case "press":
           await page.keyboard.press(a.key);
