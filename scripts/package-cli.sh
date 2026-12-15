@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Packs built CLI binaries with the built sidecar into release archives.
 # Usage: scripts/package-cli.sh <version> <out-dir> <target>...
-# Expects target/<target>/release/test-arena[.exe] and driver/dist.
+# Expects target/<target>/release/test-arena[.exe] (or under $CARGO_TARGET_DIR)
+# and driver/dist.
 # Writes <out-dir>/test-arena-<version>-<target>.(tar.gz|zip) and leaves the
 # unpacked folder next to it for smoke tests.
 set -euo pipefail
@@ -13,7 +14,7 @@ for target in "$@"; do
   dir="$out/$name"
   rm -rf "$dir"; mkdir -p "$dir/driver"
   exe=test-arena; [[ "$target" == *windows* ]] && exe=test-arena.exe
-  cp "$root/target/$target/release/$exe" "$dir/"
+  cp "${CARGO_TARGET_DIR:-$root/target}/$target/release/$exe" "$dir/"
   cp -r "$root/driver/dist" "$root/driver/package.json" "$root/driver/package-lock.json" "$dir/driver/"
   cp "$root/README.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/CHANGELOG.md" "$dir/"
   cat > "$dir/INSTALL.txt" <<'TXT'

@@ -39,7 +39,21 @@ if [ "$REPORT" -eq 1 ]; then
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "--report needs a clean worktree: the status is posted for HEAD" >&2; exit 2
   fi
+  # Check exactly what is committed: run in a fresh checkout of HEAD, so
+  # untracked or ignored local files (lockfiles, build output) cannot hide a
+  # problem. The Cargo target folder is shared to keep builds incremental.
+  if [ -z "${CI_LOCAL_CHECKOUT:-}" ]; then
+    checkout="$(mktemp -d)/checkout"
+    git worktree add -q --detach "$checkout" HEAD || exit 2
+    CI_LOCAL_CHECKOUT=1 CI_LOCAL_BRANCH="$(git rev-parse --abbrev-ref HEAD)" \
+      CI_LOCAL_LOG_DIR="$ROOT/target/ci-local" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}" \
+      "$checkout/scripts/ci-local.sh" "$@"
+    code=$?
+    git worktree remove --force "$checkout"
+    exit "$code"
+  fi
 fi
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 LOG_DIR="${CI_LOCAL_LOG_DIR:-$ROOT/target/ci-local}"
 mkdir -p "$LOG_DIR"
@@ -78,7 +92,7 @@ stage_e2e() {
   pid=$!
   for _ in $(seq 1 30); do curl -sf http://localhost:3000/ >/dev/null && break; sleep 1; done
   TESTARENA_SECRET_DEMO_PASSWORD=correct-horse \
-    ./target/debug/test-arena run demo-app/plans/e2e.yaml --out "$out/runs" --browsers "$TEST_ENGINES"
+    "$TARGET_DIR/debug/test-arena" run demo-app/plans/e2e.yaml --out "$out/runs" --browsers "$TEST_ENGINES"
   code=$?
   kill "$pid" 2>/dev/null
   # The demo shop is full of bugs, so the run must report failures (exit 1).
@@ -107,7 +121,7 @@ post_result() {
        -f description="${desc:0:140}" >/dev/null 2>&1; then
     echo "posted local-ci=$state for $sha"; return 0
   fi
-  branch="$(git rev-parse --abbrev-ref HEAD)"
+  branch="${CI_LOCAL_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}"
   pr="$(gh api "repos/$repo/pulls?head=${repo%%/*}:$branch&state=open" --jq '.[0].number // empty')"
   if [ -z "$pr" ]; then
     echo "could not post a commit status, and $branch has no open PR" >&2; return 1
