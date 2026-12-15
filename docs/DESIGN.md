@@ -2,7 +2,7 @@
 
 The design contract for the desktop app and the HTML report. UI changes follow this file; change the file first
 when the design has to change. Implementation: `apps/desktop/src/styles/app.css` (tokens),
-`apps/desktop/src/ui/` (components), `crates/testarena-core/src/report.rs` (report, same tokens).
+`apps/desktop/src/ui/` (components), `crates/testarena-core/src/report_html.rs` (report, same tokens).
 
 ## Who it is for and what the screens do
 
@@ -106,9 +106,19 @@ the error text and a next step), and "outside the app" (browser preview without 
 
 ## The HTML report
 
-Same tokens and status mapping, one self-contained file (inline CSS, no scripts needed to read it), printable:
-header with plan, site, model and verdict; stats row; changes since the last run; goal × browser matrix; per goal
-and browser a collapsible step timeline with screenshots; findings grouped by kind with severity.
+Same tokens and status mapping, one self-contained file, printable. Its Content-Security-Policy is
+`default-src 'none'; img-src data:; style-src 'unsafe-inline'`: no scripts, nothing remote; screenshots are embedded
+as data URIs and all page and model text is escaped. Light and dark follow `prefers-color-scheme`.
+
+- Header: plan, site, overall verdict pill ("N of M goal results did not pass", where a goal a browser never ran
+  counts as not passed), stats (started, duration, browsers, viewport, model, model use).
+- A banner per browser that could not finish; changes since the last run.
+- Goal × browser matrix: verdict pills with step counts, each a link to its goal card; failure reasons under the goal.
+- Findings and accessibility problems, the same one in several browsers listed once with where it was seen.
+- Per browser, a card per goal with a step timeline (failed steps red, reported bugs amber) and screenshots in
+  disclosures; cards of goals that did not pass start open.
+
+![HTML report](images/report.png)
 
 ## Screens
 
@@ -119,6 +129,7 @@ and browser a collapsible step timeline with screenshots; findings grouped by ki
 ## Checking the design
 
 - `cd apps/desktop && npm test` covers formatting, live-run state and the results view (Vitest + Testing Library).
+- The HTML report is checked with axe-core in both themes too: no violations.
 - Every screen is checked with axe-core (WCAG 2.2 AA + best practices) in light and dark: no violations. The only
   notice is the `region` best practice for the portalled options menu, which is expected for popups.
 

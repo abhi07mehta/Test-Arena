@@ -49,7 +49,7 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 - [x] Distribution: install script, Homebrew formula, npm wrapper, desktop installers
 - [x] Design system and spec (`docs/DESIGN.md`)
 - [x] Desktop app redesign: app shell, live progress, run history, evidence viewer
-- [ ] HTML report redesign on the same design system
+- [x] HTML report redesign on the same design system
 - [ ] Skill-driven audit (security, accessibility, performance, code review) and fixes
 
 ## Questions for the owner
