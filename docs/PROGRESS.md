@@ -93,4 +93,4 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 | 2026-12-15 | Video and traces | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
 | 2026-12-15 | agent-skills, local CI gate, cargo deny | [#18](https://github.com/abhi07mehta/Test-Arena/pull/18) |
 | 2026-12-15 | Hardened releases and distribution | [#19](https://github.com/abhi07mehta/Test-Arena/pull/19) |
-| 2026-12-15 | Design system and desktop app redesign | (this PR) |
+| 2026-12-15 | Design system and desktop app redesign | [#27](https://github.com/abhi07mehta/Test-Arena/pull/27) |
