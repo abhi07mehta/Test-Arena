@@ -4,8 +4,13 @@
 //! [`AgentDecision`] given an [`AgentContext`]. Concrete providers (Anthropic,
 //! OpenAI-compatible, Ollama) live behind this trait so they can be swapped.
 
+pub mod anthropic;
+pub mod prompt;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+
+pub use anthropic::AnthropicProvider;
 
 /// A single browser action the agent can request. The set is deliberately
 /// small and fixed so page content can never make the agent run arbitrary code.
@@ -62,6 +67,45 @@ pub enum ModelError {
     Request(String),
     #[error("model returned an invalid decision: {0}")]
     InvalidResponse(String),
+    #[error("model configuration error: {0}")]
+    Config(String),
+}
+
+/// Build a provider from a plan's `model` field, e.g. `anthropic/claude-sonnet-5-5`.
+///
+/// `env` looks up environment variables (pass `|k| std::env::var(k).ok()`); it is
+/// a parameter so this can be tested without touching the real environment.
+pub fn provider_from_spec(
+    spec: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Box<dyn ModelProvider>, ModelError> {
+    let (provider, model) = spec.split_once('/').ok_or_else(|| {
+        ModelError::Config(format!(
+            "model `{spec}` must look like `provider/model`, e.g. `anthropic/claude-sonnet-5-5`"
+        ))
+    })?;
+    if model.is_empty() {
+        return Err(ModelError::Config(format!(
+            "model `{spec}` has no model name"
+        )));
+    }
+    match provider {
+        "anthropic" => {
+            let key = env("ANTHROPIC_API_KEY")
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| {
+                    ModelError::Config("set ANTHROPIC_API_KEY to use Anthropic models".into())
+                })?;
+            let mut p = AnthropicProvider::new(key, model);
+            if let Some(url) = env("ANTHROPIC_BASE_URL").filter(|u| !u.is_empty()) {
+                p = p.with_base_url(url);
+            }
+            Ok(Box::new(p))
+        }
+        other => Err(ModelError::Config(format!(
+            "unknown model provider `{other}` (supported: anthropic)"
+        ))),
+    }
 }
 
 /// A source of agent decisions: a hosted model, a local model, or a script.
@@ -121,6 +165,23 @@ mod tests {
         assert!(json.contains("\"decision\":\"act\""));
         let back: AgentDecision = serde_json::from_str(&json).unwrap();
         assert_eq!(back, d);
+    }
+
+    #[test]
+    fn builds_anthropic_provider_from_spec() {
+        let env = |k: &str| (k == "ANTHROPIC_API_KEY").then(|| "test-key".to_string());
+        let p = provider_from_spec("anthropic/claude-test", env).unwrap();
+        assert_eq!(p.name(), "anthropic/claude-test");
+    }
+
+    #[test]
+    fn spec_errors_are_helpful() {
+        let no_env = |_: &str| None;
+        let err = |spec| provider_from_spec(spec, no_env).err().unwrap().to_string();
+        assert!(err("claude").contains("provider/model"));
+        assert!(err("anthropic/").contains("no model name"));
+        assert!(err("anthropic/claude-test").contains("ANTHROPIC_API_KEY"));
+        assert!(err("acme/model").contains("unknown model provider"));
     }
 
     #[tokio::test]
