@@ -10,15 +10,15 @@ members = [
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/abhi07mehta/Test-Arena"
 authors = ["Test-Arena contributors"]
 
 [workspace.dependencies]
-testarena-core = { path = "crates/testarena-core" }
-testarena-ai = { path = "crates/testarena-ai" }
-testarena-driver = { path = "crates/testarena-driver" }
+testarena-core = { path = "crates/testarena-core", version = "0.0.1" }
+testarena-ai = { path = "crates/testarena-ai", version = "0.0.1" }
+testarena-driver = { path = "crates/testarena-driver", version = "0.0.1" }
 
 anyhow = "1"
 async-trait = "0.1"
@@ -28,7 +28,7 @@ clap = { version = "4", features = ["derive"] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 rpassword = "7"
 # Run history. `bundled` compiles SQLite in, so no system library is needed.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

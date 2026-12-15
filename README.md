@@ -32,7 +32,7 @@ The agent repeats **observe → decide → act → verify** until the goal is me
 
 **From a release:** download the archive for your platform from [Releases](https://github.com/abhi07mehta/Test-Arena/releases), unpack it and follow `INSTALL.txt` (Node.js 20+, then `npm install` and `npx playwright install` in its `driver` folder). The `test-arena` binary finds its driver next to itself.
 
-**From source:** requires [Rust](https://rustup.rs) 1.85+ and [Node.js](https://nodejs.org) 20+.
+**From source:** requires [Rust](https://rustup.rs) 1.89+ and [Node.js](https://nodejs.org) 20+.
 
 ```bash
 git clone https://github.com/abhi07mehta/Test-Arena.git

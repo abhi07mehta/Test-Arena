@@ -37,6 +37,21 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] SQLite run history and "what changed since last run"
 - [x] Video and Playwright trace per run
 
+## Phase 3: Production readiness
+
+Owner request (2026-12-15): production-grade look and feel, Addy Osmani's agent-skills as the engineering workflow,
+release workflows that scale, and a local CI gate to save GitHub Actions minutes.
+
+- [x] Vendor addyosmani/agent-skills into `.claude/` (pinned, MIT) and adopt them in `CLAUDE.md`
+- [x] Local CI gate (`scripts/ci-local.sh --report` posts a `local-ci` status); GitHub CI on main/nightly/label only
+- [x] Dependency policy: `cargo deny` (licenses, RustSec advisories, sources); driver lockfile
+- [ ] Hardened releases: SBOM, provenance attestations, checksums, signing hooks, Dependabot, changelog
+- [ ] Distribution: install script, Homebrew formula, npm wrapper, desktop installers
+- [ ] Design system and spec (`docs/DESIGN.md`)
+- [ ] Desktop app redesign: app shell, live progress, run history, evidence viewer
+- [ ] HTML report redesign on the same design system
+- [ ] Skill-driven audit (security, accessibility, performance, code review) and fixes
+
 ## Questions for the owner
 
 - **Phase gates need real model runs.** The PRD gates (8 of 10 planted bugs found, 9 of 10 stable verdicts) can only be measured with a real model. CI and these sessions have no API key and must not spend money. Which model and budget should be used? A suggestion: run `demo-app/plans/explore.yaml` 10 times with `anthropic/claude-sonnet-5-5` and `budget.max_cost_usd`, then score the reports against `demo-app/BUGS.md`.
@@ -69,3 +84,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Playwright test export | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
 | 2026-12-15 | Run history | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
 | 2026-12-15 | Video and traces | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
+| 2026-12-15 | agent-skills, local CI gate, cargo deny | (this PR) |

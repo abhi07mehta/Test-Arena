@@ -1,0 +1,48 @@
+# cargo-deny: licenses, security advisories, banned crates and sources.
+# Run with `cargo deny check` (scripts/ci-local.sh runs it for the workspace
+# and for apps/desktop/src-tauri).
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec advisories: vulnerabilities always fail; unmaintained/unsound only
+# for crates we depend on directly or transitively.
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# The list covers the desktop app too; not every license appears in both.
+unused-allowed-license = "allow"
+# Permissive licenses compatible with shipping Test-Arena as MIT OR Apache-2.0.
+# MPL-2.0 is file-level copyleft: fine as an unmodified dependency.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "BSL-1.0",
+  "MPL-2.0",
+  "0BSD",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
