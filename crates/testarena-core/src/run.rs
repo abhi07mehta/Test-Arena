@@ -13,7 +13,8 @@ use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
 #[derive(Debug, Clone)]
 pub struct RunOptions {
     pub headless: bool,
-    pub viewport: Viewport,
+    /// Overrides the plan's viewport.
+    pub viewport: Option<Viewport>,
     /// Run folder for evidence. Each browser saves its screenshots in a
     /// sub-folder named after the engine. `None` saves nothing.
     pub artifacts: Option<PathBuf>,
@@ -23,7 +24,7 @@ impl Default for RunOptions {
     fn default() -> Self {
         Self {
             headless: true,
-            viewport: Viewport::DESKTOP,
+            viewport: None,
             artifacts: None,
         }
     }
@@ -33,6 +34,7 @@ impl Default for RunOptions {
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserResult {
     pub engine: Engine,
+    pub viewport: Viewport,
     /// One entry per plan goal, in plan order.
     pub goals: Vec<GoalResult>,
     /// Set when the browser could not be launched or the run broke down.
@@ -76,8 +78,10 @@ pub async fn run_browser(
             }
         }
     });
+    let viewport = opts.viewport.unwrap_or(plan.viewport);
     let mut result = BrowserResult {
         engine,
+        viewport,
         goals: Vec::new(),
         error: None,
     };
@@ -93,7 +97,7 @@ pub async fn run_browser(
         .launch(LaunchOptions {
             engine,
             headless: opts.headless,
-            viewport: opts.viewport,
+            viewport,
             allowed_origins: scope.origins().to_vec(),
         })
         .await
@@ -230,6 +234,7 @@ pub async fn run_plan(
         .map(|(r, &engine)| {
             r.unwrap_or_else(|| BrowserResult {
                 engine,
+                viewport: opts.viewport.unwrap_or(plan.viewport),
                 goals: Vec::new(),
                 error: Some("the browser task crashed".into()),
             })
@@ -294,6 +299,42 @@ mod tests {
         assert_eq!(
             driver.visited.lock().unwrap().as_slice(),
             ["http://localhost/"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_plan_viewport_is_used_unless_overridden() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([finish(Verdict::Pass), finish(Verdict::Pass)]);
+        let mut p = plan(10, &["first"]);
+        p.viewport = Viewport::PHONE;
+        let r = run_browser(
+            &driver,
+            &model,
+            &p,
+            Engine::Webkit,
+            &RunOptions::default(),
+            &Secrets::default(),
+        )
+        .await;
+        assert_eq!(r.viewport, Viewport::PHONE);
+        let opts = RunOptions {
+            viewport: Some(Viewport::TABLET),
+            ..RunOptions::default()
+        };
+        let r = run_browser(
+            &driver,
+            &model,
+            &p,
+            Engine::Webkit,
+            &opts,
+            &Secrets::default(),
+        )
+        .await;
+        assert_eq!(r.viewport, Viewport::TABLET);
+        assert_eq!(
+            *driver.viewports.lock().unwrap(),
+            [Viewport::PHONE, Viewport::TABLET]
         );
     }
 

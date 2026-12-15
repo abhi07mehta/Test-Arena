@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use testarena_core::{keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport};
-use testarena_driver::{BrowserDriver, SidecarDriver, Viewport};
+use testarena_driver::{BrowserDriver, SidecarDriver};
 
 /// What a finished run hands back to the UI.
 #[derive(Serialize)]
@@ -70,7 +70,7 @@ async fn run(
     let run_dir = rundir::create_run_dir(&plan_dir.join("test-arena-runs"), started)?;
     let opts = RunOptions {
         headless: !headed,
-        viewport: Viewport::DESKTOP,
+        viewport: None,
         artifacts: Some(run_dir.clone()),
     };
     let model_name = model.name().to_string();

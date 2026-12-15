@@ -368,6 +368,7 @@ pub(crate) mod tests {
         pub actions: Mutex<Vec<Action>>,
         pub visited: Mutex<Vec<String>>,
         pub launches: Mutex<u32>,
+        pub viewports: Mutex<Vec<testarena_driver::Viewport>>,
         pub closes: Mutex<u32>,
         pub fail_launch: bool,
         pub launch_barrier: Option<tokio::sync::Barrier>,
@@ -379,7 +380,8 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl BrowserDriver for FakeDriver {
-        async fn launch(&self, _: LaunchOptions) -> Result<SessionId, DriverError> {
+        async fn launch(&self, opts: LaunchOptions) -> Result<SessionId, DriverError> {
+            self.viewports.lock().unwrap().push(opts.viewport);
             if let Some(barrier) = &self.launch_barrier {
                 tokio::time::timeout(std::time::Duration::from_secs(5), barrier.wait())
                     .await

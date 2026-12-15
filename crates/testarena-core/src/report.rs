@@ -64,6 +64,14 @@ fn thousands(n: u64) -> String {
 }
 
 impl RunReport {
+    /// The browsers' viewport, e.g. "phone (390×844)"; all browsers of a run share one.
+    pub fn viewport_label(&self) -> String {
+        self.browsers
+            .first()
+            .map(|b| b.viewport.to_string())
+            .unwrap_or_else(|| "-".into())
+    }
+
     /// Record the run's model usage, priced with `price` when known.
     pub fn with_usage(mut self, usage: Usage, price: Option<Price>) -> Self {
         self.usage = usage;
@@ -127,6 +135,7 @@ impl RunReport {
 <div><dt>Model</dt><dd>{model}</dd></div>
 <div><dt>Started</dt><dd>{started}</dd></div>
 <div><dt>Duration</dt><dd>{duration:.0} s</dd></div>
+<div><dt>Viewport</dt><dd>{viewport}</dd></div>
 <div><dt>Model use</dt><dd>{usage}</dd></div>
 </dl>
 </header>
@@ -145,6 +154,7 @@ impl RunReport {
             started = esc(&self.started_at),
             duration = self.duration_secs,
             usage = esc(&usage_line(self.usage, self.cost_usd)),
+            viewport = esc(&self.viewport_label()),
         );
 
         self.summary_table(&mut h);
@@ -506,6 +516,7 @@ mod tests {
         let browsers = vec![
             BrowserResult {
                 engine: Engine::Chromium,
+                viewport: testarena_driver::Viewport::DESKTOP,
                 goals: vec![
                     GoalResult {
                         steps: vec![step(
@@ -533,6 +544,7 @@ mod tests {
             },
             BrowserResult {
                 engine: Engine::Firefox,
+                viewport: testarena_driver::Viewport::DESKTOP,
                 goals: vec![],
                 error: Some("could not launch firefox".into()),
             },

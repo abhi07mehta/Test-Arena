@@ -32,6 +32,7 @@ export interface GoalResult {
 
 export interface BrowserResult {
   engine: Engine;
+  viewport: { width: number; height: number; mobile: boolean };
   goals: GoalResult[];
   error: string | null;
 }

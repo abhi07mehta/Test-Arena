@@ -44,6 +44,9 @@ enum Command {
         /// Show the browser windows.
         #[arg(long)]
         headed: bool,
+        /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
+        #[arg(long, value_parser = Viewport::parse)]
+        viewport: Option<Viewport>,
         /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
         #[arg(long)]
         model: Option<String>,
@@ -105,11 +108,23 @@ async fn main() -> Result<()> {
         Command::Run {
             plan,
             headed,
+            viewport,
             model,
             out,
             driver,
             node,
-        } => run(&plan, headed, model.as_deref(), &out, driver, &node).await,
+        } => {
+            run(
+                &plan,
+                headed,
+                viewport,
+                model.as_deref(),
+                &out,
+                driver,
+                &node,
+            )
+            .await
+        }
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -152,6 +167,7 @@ fn init(path: &Path) -> Result<()> {
 async fn run(
     plan_path: &Path,
     headed: bool,
+    viewport: Option<Viewport>,
     model_override: Option<&str>,
     out: &Path,
     script: Option<PathBuf>,
@@ -182,17 +198,18 @@ async fn run(
     let run_dir = rundir::create_run_dir(out, started)?;
     let opts = RunOptions {
         headless: !headed,
-        viewport: Viewport::DESKTOP,
+        viewport,
         artifacts: Some(run_dir.clone()),
     };
 
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
-        "Running \"{}\" with {} on {} in {}",
+        "Running \"{}\" with {} on {} in {} at {}",
         plan.name,
         model_name,
         plan.base_url,
-        engines.join(", ")
+        engines.join(", "),
+        viewport.unwrap_or(plan.viewport)
     );
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
@@ -351,6 +368,7 @@ mod tests {
         let results = vec![
             BrowserResult {
                 engine: Engine::Chromium,
+                viewport: Viewport::DESKTOP,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult {
@@ -367,6 +385,7 @@ mod tests {
             },
             BrowserResult {
                 engine: Engine::Firefox,
+                viewport: Viewport::DESKTOP,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult::not_run("Check out", Verdict::Fail, "button does nothing"),
@@ -393,6 +412,7 @@ mod tests {
         let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [a]").unwrap();
         let results = vec![BrowserResult {
             engine: Engine::Chromium,
+            viewport: Viewport::DESKTOP,
             goals: vec![],
             error: Some("could not launch chromium".into()),
         }];

@@ -4,7 +4,7 @@ use crate::scope::{origin_of, Scope};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use testarena_ai::{known_price, Price, Usage};
-use testarena_driver::Engine;
+use testarena_driver::{Engine, Viewport};
 
 /// A test plan: where to test, in which browsers, and what to achieve.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,10 @@ pub struct Plan {
     /// Model to use, as `provider/model`, e.g. `anthropic/claude-sonnet` or `ollama/qwen3`.
     #[serde(default)]
     pub model: Option<String>,
+    /// `desktop` (default), `tablet`, `phone`, `WIDTHxHEIGHT`, or
+    /// `{ width, height, mobile }`.
+    #[serde(default = "default_viewport", deserialize_with = "viewport_setting")]
+    pub viewport: Viewport,
     #[serde(default)]
     pub budget: Budget,
     /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
@@ -87,6 +91,23 @@ impl Default for Budget {
 
 fn default_browsers() -> Vec<Engine> {
     vec![Engine::Chromium]
+}
+
+fn default_viewport() -> Viewport {
+    Viewport::DESKTOP
+}
+
+fn viewport_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Viewport, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Setting {
+        Name(String),
+        Size(Viewport),
+    }
+    match Setting::deserialize(d)? {
+        Setting::Name(name) => Viewport::parse(&name).map_err(serde::de::Error::custom),
+        Setting::Size(v) => Ok(v),
+    }
 }
 
 fn default_max_steps() -> u32 {
@@ -173,6 +194,13 @@ impl Plan {
                 "budget.max_steps must be at least 1".into(),
             ));
         }
+        if !(200..=7680).contains(&self.viewport.width)
+            || !(200..=4320).contains(&self.viewport.height)
+        {
+            return Err(PlanError::Invalid(
+                "viewport must be 200 to 7680 wide and 200 to 4320 high".into(),
+            ));
+        }
         if let Some(max) = self.budget.max_cost_usd {
             if !(max.is_finite() && max > 0.0) {
                 return Err(PlanError::Invalid(
@@ -216,6 +244,23 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_settings() {
+        let parse = |v: &str| {
+            Plan::from_yaml(&format!(
+                "name: t\nbase_url: http://localhost/\n{v}goals: [x]\n"
+            ))
+            .map(|p| p.viewport)
+        };
+        assert_eq!(parse("").unwrap(), Viewport::DESKTOP);
+        assert_eq!(parse("viewport: phone\n").unwrap(), Viewport::PHONE);
+        assert_eq!(parse("viewport: 1440x900\n").unwrap().width, 1440);
+        let custom = parse("viewport: { width: 360, height: 740, mobile: true }\n").unwrap();
+        assert!(custom.mobile && custom.width == 360);
+        assert!(parse("viewport: watch\n").is_err());
+        assert!(parse("viewport: { width: 50, height: 740 }\n").is_err());
+    }
 
     #[test]
     fn cost_limits() {

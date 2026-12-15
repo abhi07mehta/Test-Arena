@@ -55,6 +55,7 @@ cargo run -p testarena-cli -- run examples/plans/smoke.yaml
 name: Checkout
 base_url: http://localhost:3000
 browsers: [chromium, firefox, webkit]
+viewport: desktop          # or tablet, phone, 1440x900
 model: anthropic/claude-sonnet-5-5
 budget: { max_steps: 40, max_cost_usd: 0.50 }
 secrets: [TEST_USER_EMAIL, TEST_USER_PASSWORD]   # names only; values live in your OS keychain
@@ -77,6 +78,10 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 | Anthropic | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL` |
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
+
+### Viewports
+
+`viewport` sets the page size for every browser in the run: `desktop` (1280×800, the default), `tablet` (820×1180) or `phone` (390×844), or `WIDTHxHEIGHT` for a desktop window of any size. Tablet and phone also turn on touch events and mobile viewport handling (Firefox gets the size and touch only, as Playwright does not emulate mobile there). For a custom mobile size write `viewport: { width: 360, height: 740, mobile: true }`. `test-arena run --viewport phone` overrides the plan, so one plan can be checked at several sizes.
 
 ### Budget
 
