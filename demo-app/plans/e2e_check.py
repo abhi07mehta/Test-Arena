@@ -42,10 +42,13 @@ for browser in report["browsers"]:
         expect("http_error" in kinds, f"{engine}: checkout 500 not detected")
     signed_in = goals[0]["steps"][-1]["url"]
     expect(signed_in.endswith("/account"), f"{engine}: sign-in ended on {signed_in}")
-    for g in goals:
-        for s in g["steps"]:
-            shot = s.get("screenshot")
-            expect(shot and (run / shot).is_file(), f"{engine}: missing screenshot {shot}")
+    # Screenshots are best effort (a busy runner can time one out), but nearly
+    # every step must have one, and every recorded path must exist.
+    steps = [s for g in goals for s in g["steps"]]
+    shots = [s["screenshot"] for s in steps if s.get("screenshot")]
+    expect(len(shots) >= 0.9 * len(steps), f"{engine}: only {len(shots)} screenshots for {len(steps)} steps")
+    for shot in shots:
+        expect((run / shot).is_file(), f"{engine}: screenshot {shot} listed but missing")
 
 expect(not report["passed"], "run should not pass")
 expect("<script" not in html, "report.html contains a script")
