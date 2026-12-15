@@ -42,7 +42,8 @@ cd driver && npm install && npm run build && npm run browsers && cd ..
 # Check your setup
 cargo run -p testarena-cli -- doctor
 
-# Open a page in Chromium and Firefox (Phase 0 smoke run)
+# Let the agent test a page in Chromium and Firefox
+export ANTHROPIC_API_KEY=...   # or pass --model ollama/qwen3:8b
 cargo run -p testarena-cli -- run examples/plans/smoke.yaml
 ```
 
@@ -52,7 +53,7 @@ cargo run -p testarena-cli -- run examples/plans/smoke.yaml
 name: Checkout
 base_url: http://localhost:3000
 browsers: [chromium, firefox, webkit]
-model: anthropic/claude-sonnet
+model: anthropic/claude-sonnet-5-5
 budget: { max_steps: 40, max_cost_usd: 0.50 }
 secrets: [TEST_USER_EMAIL, TEST_USER_PASSWORD]   # names only; values live in your OS keychain
 goals:

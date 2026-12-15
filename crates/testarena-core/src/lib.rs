@@ -4,6 +4,8 @@
 
 pub mod agent;
 pub mod plan;
+pub mod run;
 
 pub use agent::{run_goal, GoalResult, StepRecord};
 pub use plan::{Budget, Plan, PlanError};
+pub use run::{run_browser, BrowserResult, RunOptions};
