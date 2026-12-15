@@ -93,7 +93,7 @@ jobs:
           cd "dist/$name"
           ./test-arena --version
           ./test-arena doctor | tee doctor.txt
-          grep -q "driver/dist/index.js" doctor.txt
+          grep -qE 'driver[/\\]dist[/\\]index\.js' doctor.txt
           ./test-arena init plan.yaml
           ./test-arena validate plan.yaml
       - uses: actions/upload-artifact@v4
