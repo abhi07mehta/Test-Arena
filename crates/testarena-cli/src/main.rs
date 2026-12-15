@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use testarena_core::{keychain, rundir};
-use testarena_core::{run_plan, BrowserResult, Plan, RunOptions, RunReport};
+use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
 
@@ -184,6 +184,8 @@ async fn run(
     };
 
     let model_name = &model.name().to_string();
+    // Fail before launching anything when a cost cap cannot be checked.
+    let cost_limit = plan.cost_limit(model_name).map_err(anyhow::Error::msg)?;
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
         "Running \"{}\" with {} on {} in {}",
@@ -192,9 +194,10 @@ async fn run(
         plan.base_url,
         engines.join(", ")
     );
+    let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
         driver,
-        Arc::from(model),
+        model.clone(),
         Arc::new(plan.clone()),
         opts,
         Arc::new(secrets),
@@ -208,7 +211,14 @@ async fn run(
         rundir::iso8601(started),
         started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
         results,
-    );
+    )
+    .with_usage(model.usage(), plan.price_for(model_name));
+    println!("\nModel use: {}", usage_line(report.usage, report.cost_usd));
+    if let Some(limit) = cost_limit {
+        if limit.reached(report.usage) {
+            println!("The cost budget of ${:.2} was reached.", limit.max_usd);
+        }
+    }
     match report.write(&run_dir) {
         Ok(()) => println!("\nReport: {}", run_dir.join("report.html").display()),
         Err(e) => eprintln!("\ncould not write the report to {}: {e}", run_dir.display()),

@@ -9,6 +9,7 @@ pub mod ollama;
 pub mod openai;
 pub mod prompt;
 pub mod scripted;
+pub mod usage;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub use anthropic::AnthropicProvider;
 pub use ollama::OllamaProvider;
 pub use openai::OpenAiProvider;
 pub use scripted::ScriptFileProvider;
+pub use usage::{known_price, Price, Usage, UsageMeter};
 
 /// A single browser action the agent can request. The set is deliberately
 /// small and fixed so page content can never make the agent run arbitrary code.
@@ -191,18 +193,33 @@ pub trait ModelProvider: Send + Sync {
 
     /// Choose the next action (or finish) for the given context.
     async fn next_decision(&self, ctx: &AgentContext) -> Result<AgentDecision, ModelError>;
+
+    /// Tokens spent so far by this provider (all browsers of a run share it).
+    fn usage(&self) -> Usage {
+        Usage::default()
+    }
 }
 
 /// A provider that replays a fixed list of decisions. Used in tests and demos.
 pub struct ScriptedProvider {
     decisions: std::sync::Mutex<std::collections::VecDeque<AgentDecision>>,
+    tokens_per_call: (u64, u64),
+    meter: UsageMeter,
 }
 
 impl ScriptedProvider {
     pub fn new(decisions: impl IntoIterator<Item = AgentDecision>) -> Self {
         Self {
             decisions: std::sync::Mutex::new(decisions.into_iter().collect()),
+            tokens_per_call: (0, 0),
+            meter: UsageMeter::default(),
         }
+    }
+
+    /// Pretend every call used this many input and output tokens.
+    pub fn with_tokens_per_call(mut self, input: u64, output: u64) -> Self {
+        self.tokens_per_call = (input, output);
+        self
     }
 }
 
@@ -213,6 +230,8 @@ impl ModelProvider for ScriptedProvider {
     }
 
     async fn next_decision(&self, _ctx: &AgentContext) -> Result<AgentDecision, ModelError> {
+        self.meter
+            .record(self.tokens_per_call.0, self.tokens_per_call.1);
         let mut queue = self
             .decisions
             .lock()
@@ -221,6 +240,10 @@ impl ModelProvider for ScriptedProvider {
             verdict: Verdict::Blocked,
             reason: "script exhausted".into(),
         }))
+    }
+
+    fn usage(&self) -> Usage {
+        self.meter.total()
     }
 }
 

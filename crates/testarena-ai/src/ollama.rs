@@ -5,7 +5,7 @@
 //! small local models.
 
 use crate::prompt::{parse_decision, user_prompt, SYSTEM_PROMPT};
-use crate::{AgentContext, AgentDecision, ModelError, ModelProvider};
+use crate::{AgentContext, AgentDecision, ModelError, ModelProvider, Usage, UsageMeter};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ pub struct OllamaProvider {
     model: String,
     base_url: String,
     name: String,
+    meter: UsageMeter,
 }
 
 impl OllamaProvider {
@@ -24,6 +25,7 @@ impl OllamaProvider {
         let model = model.into();
         Self {
             client: reqwest::Client::new(),
+            meter: UsageMeter::default(),
             name: format!("ollama/{model}"),
             model,
             base_url: DEFAULT_BASE_URL.to_string(),
@@ -155,6 +157,20 @@ fn http_error(model: &str, status: reqwest::StatusCode, body: &str) -> ModelErro
     }
 }
 
+/// Prompt and completion tokens reported in a response, or zeros.
+fn response_usage(body: &str) -> (u64, u64) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return (0, 0);
+    };
+    let u = Some(&v);
+    let n = |k: &str| {
+        u.and_then(|u| u.get(k))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0)
+    };
+    (n("prompt_eval_count"), n("eval_count"))
+}
+
 #[async_trait]
 impl ModelProvider for OllamaProvider {
     fn name(&self) -> &str {
@@ -183,7 +199,13 @@ impl ModelProvider for OllamaProvider {
         if !status.is_success() {
             return Err(http_error(&self.model, status, &body));
         }
+        let (input, output) = response_usage(&body);
+        self.meter.record(input, output);
         parse_decision(&response_text(&body)?)
+    }
+
+    fn usage(&self) -> Usage {
+        self.meter.total()
     }
 }
 
@@ -191,6 +213,13 @@ impl ModelProvider for OllamaProvider {
 mod tests {
     use super::*;
     use crate::Verdict;
+
+    #[test]
+    fn reads_token_usage() {
+        let body = r#"{"prompt_eval_count":12,"eval_count":3}"#;
+        assert_eq!(response_usage(body), (12, 3));
+        assert_eq!(response_usage("not json"), (0, 0));
+    }
 
     #[test]
     fn request_body_asks_for_json_without_streaming() {

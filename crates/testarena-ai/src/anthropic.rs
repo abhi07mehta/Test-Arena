@@ -1,7 +1,7 @@
 //! Anthropic Messages API provider (Claude models).
 
 use crate::prompt::{parse_decision, user_prompt, SYSTEM_PROMPT};
-use crate::{AgentContext, AgentDecision, ModelError, ModelProvider};
+use crate::{AgentContext, AgentDecision, ModelError, ModelProvider, Usage, UsageMeter};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,7 @@ pub struct AnthropicProvider {
     base_url: String,
     name: String,
     max_tokens: u32,
+    meter: UsageMeter,
 }
 
 impl AnthropicProvider {
@@ -27,7 +28,9 @@ impl AnthropicProvider {
             name: format!("anthropic/{model}"),
             model,
             base_url: DEFAULT_BASE_URL.to_string(),
-            max_tokens: 1024,
+            // Current models think before answering; leave room for that.
+            max_tokens: 16_000,
+            meter: UsageMeter::default(),
         }
     }
 
@@ -42,7 +45,6 @@ impl AnthropicProvider {
         MessagesRequest {
             model: self.model.clone(),
             max_tokens: self.max_tokens,
-            temperature: 0.0,
             system: SYSTEM_PROMPT.to_string(),
             messages: vec![Message {
                 role: "user".into(),
@@ -55,8 +57,8 @@ impl AnthropicProvider {
 #[derive(Debug, Serialize)]
 pub struct MessagesRequest {
     pub model: String,
+    // No sampling parameters: current Claude models reject them.
     pub max_tokens: u32,
-    pub temperature: f32,
     pub system: String,
     pub messages: Vec<Message>,
 }
@@ -69,7 +71,33 @@ pub struct Message {
 
 #[derive(Debug, Deserialize)]
 struct MessagesResponse {
+    #[serde(default)]
     content: Vec<ContentBlock>,
+    #[serde(default)]
+    stop_reason: Option<String>,
+    #[serde(default)]
+    usage: ApiUsage,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ApiUsage {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u64>,
+}
+
+impl ApiUsage {
+    /// All prompt tokens, cached or not.
+    fn input(&self) -> u64 {
+        self.input_tokens
+            + self.cache_creation_input_tokens.unwrap_or(0)
+            + self.cache_read_input_tokens.unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,10 +108,24 @@ struct ContentBlock {
     text: Option<String>,
 }
 
+/// Parse a Messages API response.
+fn parse_response(body: &str) -> Result<MessagesResponse, ModelError> {
+    serde_json::from_str(body)
+        .map_err(|e| ModelError::InvalidResponse(format!("unexpected API response: {e}")))
+}
+
 /// Join the text blocks of a Messages API response.
+#[cfg(test)]
 fn response_text(body: &str) -> Result<String, ModelError> {
-    let parsed: MessagesResponse = serde_json::from_str(body)
-        .map_err(|e| ModelError::InvalidResponse(format!("unexpected API response: {e}")))?;
+    text_of(parse_response(body)?)
+}
+
+fn text_of(parsed: MessagesResponse) -> Result<String, ModelError> {
+    if parsed.stop_reason.as_deref() == Some("refusal") {
+        return Err(ModelError::InvalidResponse(
+            "the model declined to continue (stop_reason: refusal)".into(),
+        ));
+    }
     let text: String = parsed
         .content
         .into_iter()
@@ -125,7 +167,14 @@ impl ModelProvider for AnthropicProvider {
         if !status.is_success() {
             return Err(ModelError::Request(format!("HTTP {status}: {body}")));
         }
-        parse_decision(&response_text(&body)?)
+        let parsed = parse_response(&body)?;
+        self.meter
+            .record(parsed.usage.input(), parsed.usage.output_tokens);
+        parse_decision(&text_of(parsed)?)
+    }
+
+    fn usage(&self) -> Usage {
+        self.meter.total()
     }
 }
 
@@ -147,7 +196,8 @@ mod tests {
         };
         let body = serde_json::to_value(p.request_body(&ctx)).unwrap();
         assert_eq!(body["model"], "claude-test");
-        assert_eq!(body["temperature"], 0.0);
+        assert!(body.get("temperature").is_none());
+        assert_eq!(body["max_tokens"], 16_000);
         assert!(body["system"].as_str().unwrap().contains("Test-Arena"));
         assert!(body["messages"][0]["content"]
             .as_str()
@@ -167,6 +217,18 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn counts_all_prompt_tokens() {
+        let r = parse_response(r#"{"content":[],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20}}"#).unwrap();
+        assert_eq!((r.usage.input(), r.usage.output_tokens), (130, 5));
+    }
+
+    #[test]
+    fn refusals_are_reported() {
+        let err = response_text(r#"{"content":[],"stop_reason":"refusal"}"#).unwrap_err();
+        assert!(err.to_string().contains("refusal"));
     }
 
     #[test]

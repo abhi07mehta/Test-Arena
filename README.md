@@ -78,6 +78,20 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
 
+### Budget
+
+`budget.max_steps` caps the browser actions per browser, shared by the plan's goals. `budget.max_cost_usd` caps the estimated model spend for the whole run, across all browsers: before every model call the running total is checked, and once it reaches the cap the remaining goals stop as blocked. The run summary and report show model calls, tokens and the estimated cost.
+
+Costs are estimated from list prices built in for Anthropic models (Ollama and scripted runs cost nothing). For other models, or when prices change, give the price in US dollars per million tokens:
+
+```yaml
+budget:
+  max_cost_usd: 1.00
+  price: { input_per_mtok: 2.50, output_per_mtok: 10.00 }
+```
+
+A plan with `max_cost_usd` and no known price is refused before any browser starts. Estimates ignore prompt-cache discounts, so they err high.
+
 ### Scope
 
 The agent stays on the plan's `base_url` origin. Add others it may visit, such as a separate login domain, with `allowed_origins: [https://login.example.com]`. Any other page navigation, whether from a click, a redirect or a script, is stopped (the browser stays on the current page) and reported as a finding. Scripts, images and fonts from other origins still load.

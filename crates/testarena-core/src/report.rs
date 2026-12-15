@@ -12,7 +12,7 @@ use crate::run::BrowserResult;
 use serde::Serialize;
 use std::fmt::Write;
 use std::path::Path;
-use testarena_ai::{Action, AgentDecision, Severity, Verdict};
+use testarena_ai::{Action, AgentDecision, Price, Severity, Usage, Verdict};
 
 /// Bumped when the JSON shape changes incompatibly.
 pub const REPORT_VERSION: u32 = 1;
@@ -30,9 +30,47 @@ pub struct RunReport {
     pub passed: bool,
     pub goals: Vec<String>,
     pub browsers: Vec<BrowserResult>,
+    /// Model calls and tokens for the whole run.
+    pub usage: Usage,
+    /// Estimated cost in US dollars; `None` when the model has no known price.
+    pub cost_usd: Option<f64>,
+}
+
+/// "12 calls · 34,567 in / 890 out tokens · ≈ $0.08".
+pub fn usage_line(usage: Usage, cost_usd: Option<f64>) -> String {
+    let cost = match cost_usd {
+        Some(c) if c > 0.0 && c < 0.01 => " · < $0.01".to_string(),
+        Some(c) => format!(" · ≈ ${c:.2}"),
+        None => " · cost unknown".to_string(),
+    };
+    format!(
+        "{} call(s) · {} in / {} out tokens{cost}",
+        usage.calls,
+        thousands(usage.input_tokens),
+        thousands(usage.output_tokens)
+    )
+}
+
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 impl RunReport {
+    /// Record the run's model usage, priced with `price` when known.
+    pub fn with_usage(mut self, usage: Usage, price: Option<Price>) -> Self {
+        self.usage = usage;
+        self.cost_usd = price.map(|p| p.cost(usage));
+        self
+    }
+
     pub fn new(
         plan: &Plan,
         model: &str,
@@ -50,6 +88,8 @@ impl RunReport {
             passed: browsers.iter().all(BrowserResult::passed),
             goals: plan.goals.clone(),
             browsers,
+            usage: Usage::default(),
+            cost_usd: None,
         }
     }
 
@@ -87,6 +127,7 @@ impl RunReport {
 <div><dt>Model</dt><dd>{model}</dd></div>
 <div><dt>Started</dt><dd>{started}</dd></div>
 <div><dt>Duration</dt><dd>{duration:.0} s</dd></div>
+<div><dt>Model use</dt><dd>{usage}</dd></div>
 </dl>
 </header>
 <main>
@@ -103,6 +144,7 @@ impl RunReport {
             model = esc(&self.model),
             started = esc(&self.started_at),
             duration = self.duration_secs,
+            usage = esc(&usage_line(self.usage, self.cost_usd)),
         );
 
         self.summary_table(&mut h);
@@ -396,6 +438,25 @@ footer { color:var(--muted); font-size:13px; padding:32px 24px; }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_lines() {
+        let u = Usage {
+            calls: 3,
+            input_tokens: 1_234_567,
+            output_tokens: 890,
+        };
+        assert_eq!(
+            usage_line(u, Some(2.5)),
+            "3 call(s) · 1,234,567 in / 890 out tokens · ≈ $2.50"
+        );
+        assert!(usage_line(u, Some(0.001)).ends_with("< $0.01"));
+        assert!(usage_line(u, Some(0.0)).ends_with("$0.00"));
+        assert!(usage_line(u, None).ends_with("cost unknown"));
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(100), "100");
+        assert_eq!(thousands(1000), "1,000");
+    }
     use crate::agent::{Finding, FindingKind};
     use testarena_driver::{Engine, PageEvent};
 

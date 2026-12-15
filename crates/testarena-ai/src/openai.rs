@@ -5,7 +5,7 @@
 //! llama.cpp server, …). Point it elsewhere with [`OpenAiProvider::with_base_url`].
 
 use crate::prompt::{parse_decision, user_prompt, SYSTEM_PROMPT};
-use crate::{AgentContext, AgentDecision, ModelError, ModelProvider};
+use crate::{AgentContext, AgentDecision, ModelError, ModelProvider, Usage, UsageMeter};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,7 @@ pub struct OpenAiProvider {
     model: String,
     base_url: String,
     name: String,
+    meter: UsageMeter,
     temperature: Option<f32>,
 }
 
@@ -28,6 +29,7 @@ impl OpenAiProvider {
         Self {
             client: reqwest::Client::new(),
             api_key: api_key.filter(|k| !k.is_empty()),
+            meter: UsageMeter::default(),
             name: format!("openai/{model}"),
             model,
             base_url: DEFAULT_BASE_URL.to_string(),
@@ -151,6 +153,20 @@ fn response_text(body: &str) -> Result<String, ModelError> {
     Ok(text)
 }
 
+/// Prompt and completion tokens reported in a response, or zeros.
+fn response_usage(body: &str) -> (u64, u64) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return (0, 0);
+    };
+    let u = v.get("usage");
+    let n = |k: &str| {
+        u.and_then(|u| u.get(k))
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0)
+    };
+    (n("prompt_tokens"), n("completion_tokens"))
+}
+
 #[async_trait]
 impl ModelProvider for OpenAiProvider {
     fn name(&self) -> &str {
@@ -178,7 +194,13 @@ impl ModelProvider for OpenAiProvider {
         if !status.is_success() {
             return Err(ModelError::Request(format!("HTTP {status}: {body}")));
         }
+        let (input, output) = response_usage(&body);
+        self.meter.record(input, output);
         parse_decision(&response_text(&body)?)
+    }
+
+    fn usage(&self) -> Usage {
+        self.meter.total()
     }
 }
 
@@ -196,6 +218,13 @@ mod tests {
             events: vec![],
             explore: false,
         }
+    }
+
+    #[test]
+    fn reads_token_usage() {
+        let body = r#"{"usage":{"prompt_tokens":12,"completion_tokens":3}}"#;
+        assert_eq!(response_usage(body), (12, 3));
+        assert_eq!(response_usage("not json"), (0, 0));
     }
 
     #[test]

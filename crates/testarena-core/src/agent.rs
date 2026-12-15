@@ -1,5 +1,6 @@
 //! The observe → decide → act → verify loop for one goal in one browser.
 
+use crate::plan::CostLimit;
 use crate::scope::Scope;
 use crate::secrets::Secrets;
 use serde::Serialize;
@@ -117,6 +118,8 @@ pub struct GoalEnv<'a> {
     pub goal_index: usize,
     /// Exploration mode: report bugs, verdict from what was found.
     pub explore: bool,
+    /// Spending cap, checked against the model's total usage before each call.
+    pub cost_limit: Option<CostLimit>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -142,12 +145,18 @@ pub async fn run_goal(
         evidence_dir,
         goal_index,
         explore,
+        cost_limit,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
     let mut findings = Findings::default();
 
+    let mut out_of_money = None;
     for index in 0..max_steps {
+        if let Some(limit) = cost_limit.filter(|l| l.reached(model.usage())) {
+            out_of_money = Some(limit.max_usd);
+            break;
+        }
         // Observe. Secret values are masked before anything else sees them.
         let shot = evidence_dir.map(|dir| {
             let file = format!("g{:02}-s{:02}.png", goal_index + 1, index + 1);
@@ -304,19 +313,24 @@ pub async fn run_goal(
         }
     }
 
-    // Out of steps. For exploration that is the normal end.
+    // Out of steps or money. For exploration that is the normal end.
+    let spent = match out_of_money {
+        Some(max) => format!("cost budget of ${max:.2} spent"),
+        None => format!("step budget of {max_steps} spent"),
+    };
+    let taken = steps.len();
     let (verdict, reason) = match (explore, findings.issues()) {
         (true, 0) => (
             Verdict::Pass,
-            format!("explored for {max_steps} step(s); nothing broken found"),
+            format!("explored for {taken} step(s); nothing broken found"),
         ),
         (true, n) => (
             Verdict::Fail,
-            format!("explored for {max_steps} step(s); {n} issue(s) found"),
+            format!("explored for {taken} step(s); {n} issue(s) found"),
         ),
         (false, _) => (
             Verdict::Blocked,
-            format!("step budget of {max_steps} spent before the goal finished"),
+            format!("{spent} before the goal finished"),
         ),
     };
     Ok(GoalResult {
@@ -344,6 +358,7 @@ pub(crate) mod tests {
             evidence_dir: None,
             goal_index: 0,
             explore: false,
+            cost_limit: None,
         }
     }
 

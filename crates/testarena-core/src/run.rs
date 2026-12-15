@@ -81,6 +81,13 @@ pub async fn run_browser(
         goals: Vec::new(),
         error: None,
     };
+    let cost_limit = match plan.cost_limit(model.name()) {
+        Ok(limit) => limit,
+        Err(e) => {
+            result.error = Some(e);
+            return result;
+        }
+    };
 
     let session = match driver
         .launch(LaunchOptions {
@@ -119,6 +126,14 @@ pub async fn run_browser(
                 ));
                 continue;
             }
+            if cost_limit.is_some_and(|l| l.reached(model.usage())) {
+                result.goals.push(GoalResult::not_run(
+                    goal,
+                    Verdict::Blocked,
+                    "cost budget spent on earlier goals",
+                ));
+                continue;
+            }
             match run_goal(
                 driver,
                 model,
@@ -131,6 +146,7 @@ pub async fn run_browser(
                     evidence_dir: evidence_dir.as_deref(),
                     goal_index,
                     explore,
+                    cost_limit,
                 },
             )
             .await
@@ -279,6 +295,58 @@ mod tests {
             driver.visited.lock().unwrap().as_slice(),
             ["http://localhost/"]
         );
+    }
+
+    #[tokio::test]
+    async fn cost_budget_stops_model_calls_across_goals() {
+        let driver = FakeDriver::default();
+        // $1 per million input tokens; each call "uses" 400k tokens = $0.40.
+        let model =
+            ScriptedProvider::new((0..10).map(|_| click())).with_tokens_per_call(400_000, 0);
+        let mut p = plan(10, &["first", "second"]);
+        p.budget.max_cost_usd = Some(1.0);
+        p.budget.price = Some(testarena_ai::Price {
+            input_per_mtok: 1.0,
+            output_per_mtok: 0.0,
+        });
+        let r = run_browser(
+            &driver,
+            &model,
+            &p,
+            Engine::Chromium,
+            &RunOptions::default(),
+            &Secrets::default(),
+        )
+        .await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+        // $0.40, $0.80, then $1.20 >= $1.00: three calls, then stop.
+        assert_eq!(model.usage().calls, 3);
+        assert_eq!(r.goals[0].verdict, Verdict::Blocked);
+        assert!(
+            r.goals[0].reason.contains("cost budget of $1.00"),
+            "{}",
+            r.goals[0].reason
+        );
+        assert!(r.goals[1].reason.contains("cost budget spent"));
+    }
+
+    #[tokio::test]
+    async fn a_cost_cap_without_a_price_is_a_browser_error() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([]); // named "scripted", which is not a provider/model spec
+        let mut p = plan(10, &["first"]);
+        p.budget.max_cost_usd = Some(1.0);
+        let r = run_browser(
+            &driver,
+            &model,
+            &p,
+            Engine::Chromium,
+            &RunOptions::default(),
+            &Secrets::default(),
+        )
+        .await;
+        assert!(r.error.unwrap().contains("budget.price"));
+        assert_eq!(*driver.launches.lock().unwrap(), 0);
     }
 
     #[tokio::test]

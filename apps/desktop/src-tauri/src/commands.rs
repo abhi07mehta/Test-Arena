@@ -74,9 +74,11 @@ async fn run(
         artifacts: Some(run_dir.clone()),
     };
     let model_name = model.name().to_string();
+    plan.cost_limit(&model_name)?;
+    let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_core(
         driver,
-        Arc::from(model),
+        model.clone(),
         Arc::new(plan.clone()),
         opts,
         Arc::new(secrets),
@@ -88,7 +90,8 @@ async fn run(
         rundir::iso8601(started),
         started.elapsed().map(|d| d.as_secs_f64()).unwrap_or(0.0),
         results,
-    );
+    )
+    .with_usage(model.usage(), plan.price_for(&model_name));
     report.write(&run_dir)?;
     Ok(RunOutcome {
         report,
