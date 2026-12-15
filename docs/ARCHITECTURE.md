@@ -142,7 +142,7 @@ goals:
 | `findings` | `id`, `browser_run_id`, `step_id`, `kind`, `severity`, `summary` | Bugs, console errors, a11y issues, cross-browser diffs |
 | `events` | `id`, `browser_run_id`, `step_id`, `type`, `payload` | Console, network and page errors |
 
-Artifacts: `runs/<run-id>/<engine>/` holds screenshots (PNG), `video.webm`, `trace.zip` and `report.html`.
+Artifacts: each run folder (`test-arena-runs/<UTC timestamp>/` from the CLI) holds `report.json` (versioned `RunReport`), a self-contained `report.html` (no scripts, CSP `default-src 'none'`, all page and model text escaped, screenshots embedded as data URIs) and one `<engine>/` folder per browser with step screenshots (`gNN-sNN.png`), later also `video.webm` and `trace.zip`.
 
 ## Security and privacy
 

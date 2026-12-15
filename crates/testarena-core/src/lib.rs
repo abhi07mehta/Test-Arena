@@ -4,12 +4,14 @@
 
 pub mod agent;
 pub mod plan;
+pub mod report;
 pub mod run;
 pub mod scope;
 pub mod secrets;
 
 pub use agent::{run_goal, Finding, FindingKind, GoalEnv, GoalResult, StepRecord};
 pub use plan::{Budget, Plan, PlanError};
+pub use report::RunReport;
 pub use run::{run_browser, run_plan, BrowserResult, RunOptions};
 pub use scope::Scope;
 pub use secrets::Secrets;
