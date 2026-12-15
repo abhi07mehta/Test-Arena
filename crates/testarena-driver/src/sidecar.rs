@@ -159,12 +159,16 @@ impl BrowserDriver for SidecarDriver {
         Ok(())
     }
 
-    async fn observe(&self, session: &SessionId) -> Result<Observation, DriverError> {
-        self.call(
-            "page.observe",
-            json!({ "sessionId": session.0, "screenshot": false }),
-        )
-        .await
+    async fn observe(
+        &self,
+        session: &SessionId,
+        screenshot: Option<&Path>,
+    ) -> Result<Observation, DriverError> {
+        let mut params = json!({ "sessionId": session.0, "screenshot": screenshot.is_some() });
+        if let Some(path) = screenshot {
+            params["screenshotPath"] = json!(path.to_string_lossy());
+        }
+        self.call("page.observe", params).await
     }
 
     async fn act(

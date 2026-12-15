@@ -97,12 +97,12 @@ Rust and the Playwright sidecar talk JSON-RPC 2.0 over the sidecar's stdin/stdou
 | --- | --- | --- |
 | `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport`, `allowedOrigins` (empty = unrestricted) | `sessionId` |
 | `page.goto` | `sessionId`, `url` | `status`, `finalUrl` |
-| `page.observe` | `sessionId`, `screenshot` (bool), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
+| `page.observe` | `sessionId`, `screenshot` (bool), `screenshotPath` (PNG to write), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
 | `page.act` | `sessionId`, `action`: `{type, ...}` with type click / fill (`element`, `value`) / press (`key`) / navigate (`url`) / scroll (`dy`) / wait (`ms`) | `ok`, `error` |
 | `page.evaluate` | `sessionId`, `script` (allow-listed: axe-core, web vitals) | JSON result |
 | `session.close` | `sessionId` | trace and video paths |
 
-Page events (`console`, `pageerror`, `requestfailed`, `blocked`) are buffered by the sidecar and returned with the next `page.observe`; the core records them against that step.
+Page events (`console` errors, `pageerror`, `requestfailed`, `http` for 4xx/5xx responses, `blocked`) are buffered by the sidecar and returned with the next `page.observe`; the core records them against that step.
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"page.act","params":{"sessionId":"firefox-1","action":{"type":"click","element":"e42"}}}

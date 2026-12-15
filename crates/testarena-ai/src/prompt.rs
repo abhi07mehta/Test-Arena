@@ -22,6 +22,8 @@ To finish:
 {"decision":"finish","verdict":"pass"|"fail"|"blocked","reason":"<evidence for the verdict>"}
 - pass: the goal was achieved and the page shows it.
 - fail: the app misbehaved (error, wrong result, broken UI). Describe the bug.
+  Errors listed under ERRORS SINCE LAST STEP (crashes, failed requests, HTTP 5xx) count
+  when they break the goal or show a bug; ignore unrelated noise such as a missing favicon.
 - blocked: you could not proceed (missing data, login wall without credentials, unclear goal).
 
 Rules:
@@ -38,8 +40,13 @@ pub fn user_prompt(ctx: &AgentContext) -> String {
     } else {
         ctx.history.join("\n")
     };
+    let events = if ctx.events.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nERRORS SINCE LAST STEP:\n- {}", ctx.events.join("\n- "))
+    };
     format!(
-        "GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}\n</page>\n\nReply with one JSON object.",
+        "GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}{events}\n</page>\n\nReply with one JSON object.",
         goal = ctx.goal,
         url = ctx.url,
         snapshot = ctx.snapshot,
@@ -121,12 +128,32 @@ mod tests {
     }
 
     #[test]
+    fn user_prompt_lists_errors_inside_the_page_fence() {
+        let ctx = AgentContext {
+            goal: "Pay".into(),
+            snapshot: "- button \"Pay\" [ref=e1]".into(),
+            events: vec!["http: 500 POST http://x/api/pay".into()],
+            ..Default::default()
+        };
+        let p = user_prompt(&ctx);
+        assert!(
+            p.contains(
+                "[ref=e1]\n\nERRORS SINCE LAST STEP:\n- http: 500 POST http://x/api/pay\n</page>"
+            ),
+            "{p}"
+        );
+        let quiet = user_prompt(&AgentContext::default());
+        assert!(!quiet.contains("ERRORS"));
+    }
+
+    #[test]
     fn user_prompt_fences_page_content() {
         let ctx = AgentContext {
             goal: "Sign up".into(),
             url: "http://localhost/".into(),
             snapshot: "- button \"Join\"".into(),
             history: vec![],
+            events: vec![],
         };
         let p = user_prompt(&ctx);
         assert!(p.contains("GOAL: Sign up"));

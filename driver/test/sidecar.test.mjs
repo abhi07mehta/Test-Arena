@@ -6,6 +6,9 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const script = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const engines = (process.env.TEST_ENGINES ?? "chromium").split(",").map((e) => e.trim()).filter(Boolean);
@@ -71,7 +74,11 @@ for (const engine of engines) {
 
 function serve(html) {
   return new Promise((resolve) => {
-    const server = createServer((_, res) => {
+    const server = createServer((req, res) => {
+      if (req.url === "/missing") {
+        res.writeHead(404).end();
+        return;
+      }
       res.writeHead(200, { "content-type": "text/html" });
       res.end(html);
     });
@@ -111,6 +118,35 @@ for (const engine of engines) {
       stop();
       home.server.close();
       outside.server.close();
+    }
+  });
+}
+
+for (const engine of engines) {
+  test(`${engine}: observe saves a screenshot and reports HTTP errors`, async () => {
+    const site = await serve('<title>Evidence</title><p>hi</p><script>fetch("/missing")</script>');
+    const dir = mkdtempSync(join(tmpdir(), "testarena-shot-"));
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", { engine, headless: true });
+      await call("page.goto", { sessionId, url: site.origin + "/" });
+      await new Promise((r) => setTimeout(r, 300));
+      const path = join(dir, "step.png");
+      const obs = await call("page.observe", { sessionId, screenshot: true, screenshotPath: path });
+      assert.equal(obs.screenshot, path);
+      const png = readFileSync(path);
+      assert.deepEqual([...png.subarray(1, 4)], [0x50, 0x4e, 0x47]); // "PNG"
+      assert.ok(
+        obs.events.some((e) => e.kind === "http" && e.message === `404 GET ${site.origin}/missing`),
+        JSON.stringify(obs.events),
+      );
+      const plain = await call("page.observe", { sessionId });
+      assert.equal(plain.screenshot, null);
+      await call("session.close", { sessionId });
+    } finally {
+      stop();
+      site.server.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 }

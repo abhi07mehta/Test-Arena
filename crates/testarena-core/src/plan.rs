@@ -96,6 +96,13 @@ impl Plan {
                 self.base_url
             )));
         }
+        for (i, engine) in self.browsers.iter().enumerate() {
+            if self.browsers[..i].contains(engine) {
+                return Err(PlanError::Invalid(format!(
+                    "browser `{engine}` is listed more than once"
+                )));
+            }
+        }
         if origin_of(&self.base_url).is_none() {
             return Err(PlanError::Invalid(format!(
                 "base_url `{}` is not a valid http(s) URL",
@@ -182,6 +189,15 @@ goals:
             Plan::from_yaml("name: x\nbase_url: http://x/\nallowed_origins: [login]\ngoals: [a]")
                 .unwrap_err();
         assert!(err.to_string().contains("allowed_origins"));
+    }
+
+    #[test]
+    fn rejects_duplicate_browsers() {
+        let err = Plan::from_yaml(
+            "name: x\nbase_url: http://x/\nbrowsers: [firefox, chromium, firefox]\ngoals: [a]",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("more than once"));
     }
 
     #[test]

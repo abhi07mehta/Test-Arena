@@ -4,15 +4,19 @@ use crate::agent::{run_goal, GoalEnv, GoalResult};
 use crate::plan::Plan;
 use crate::secrets::Secrets;
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use testarena_ai::{ModelProvider, Verdict};
 use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
 
 /// Options that come from the command line or the app, not the plan.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct RunOptions {
     pub headless: bool,
     pub viewport: Viewport,
+    /// Run folder for evidence. Each browser saves its screenshots in a
+    /// sub-folder named after the engine. `None` saves nothing.
+    pub artifacts: Option<PathBuf>,
 }
 
 impl Default for RunOptions {
@@ -20,6 +24,7 @@ impl Default for RunOptions {
         Self {
             headless: true,
             viewport: Viewport::DESKTOP,
+            artifacts: None,
         }
     }
 }
@@ -57,10 +62,20 @@ pub async fn run_browser(
     model: &dyn ModelProvider,
     plan: &Plan,
     engine: Engine,
-    opts: RunOptions,
+    opts: &RunOptions,
     secrets: &Secrets,
 ) -> BrowserResult {
     let scope = plan.scope();
+    let evidence_dir = opts.artifacts.as_ref().and_then(|root| {
+        let dir = root.join(engine.to_string());
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                tracing::warn!(%engine, "cannot create {}: {e}; no screenshots", dir.display());
+                None
+            }
+        }
+    });
     let mut result = BrowserResult {
         engine,
         goals: Vec::new(),
@@ -87,7 +102,7 @@ pub async fn run_browser(
         result.error = Some(format!("could not open {}: {e}", plan.base_url));
     } else {
         let mut remaining = plan.budget.max_steps;
-        for goal in &plan.goals {
+        for (goal_index, goal) in plan.goals.iter().enumerate() {
             if remaining == 0 {
                 result.goals.push(GoalResult::not_run(
                     goal,
@@ -105,6 +120,8 @@ pub async fn run_browser(
                     max_steps: remaining,
                     secrets,
                     scope: &scope,
+                    evidence_dir: evidence_dir.as_deref(),
+                    goal_index,
                 },
             )
             .await
@@ -154,15 +171,20 @@ pub async fn run_plan(
 ) -> Vec<BrowserResult> {
     let mut tasks = tokio::task::JoinSet::new();
     for (index, engine) in plan.browsers.iter().copied().enumerate() {
-        let (driver, model, plan, secrets) =
-            (driver.clone(), model.clone(), plan.clone(), secrets.clone());
+        let (driver, model, plan, secrets, opts) = (
+            driver.clone(),
+            model.clone(),
+            plan.clone(),
+            secrets.clone(),
+            opts.clone(),
+        );
         tasks.spawn(async move {
             let result = run_browser(
                 driver.as_ref(),
                 model.as_ref(),
                 &plan,
                 engine,
-                opts,
+                &opts,
                 &secrets,
             )
             .await;
@@ -232,7 +254,7 @@ mod tests {
             &model,
             &plan(10, &["first", "second"]),
             Engine::Chromium,
-            RunOptions::default(),
+            &RunOptions::default(),
             &Secrets::default(),
         )
         .await;
@@ -260,7 +282,7 @@ mod tests {
             &model,
             &plan(3, &["first", "second"]),
             Engine::Firefox,
-            RunOptions::default(),
+            &RunOptions::default(),
             &Secrets::default(),
         )
         .await;
@@ -280,7 +302,7 @@ mod tests {
             &model,
             &plan(5, &["a", "b"]),
             Engine::Chromium,
-            RunOptions::default(),
+            &RunOptions::default(),
             &Secrets::default(),
         )
         .await;
@@ -299,7 +321,7 @@ mod tests {
             &model,
             &plan(5, &["a"]),
             Engine::Webkit,
-            RunOptions::default(),
+            &RunOptions::default(),
             &Secrets::default(),
         )
         .await;
@@ -333,5 +355,60 @@ mod tests {
         for r in &results {
             assert!(r.passed(), "{r:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn screenshots_are_saved_per_goal_and_step() {
+        let root = std::env::temp_dir().join(format!("testarena-evidence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([click(), finish(Verdict::Pass), finish(Verdict::Pass)]);
+        let opts = RunOptions {
+            artifacts: Some(root.clone()),
+            ..Default::default()
+        };
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(10, &["a", "b"]),
+            Engine::Firefox,
+            &opts,
+            &Secrets::default(),
+        )
+        .await;
+        let shots: Vec<_> = r
+            .goals
+            .iter()
+            .flat_map(|g| &g.steps)
+            .map(|s| s.screenshot.clone().unwrap())
+            .collect();
+        assert_eq!(
+            shots,
+            [
+                "firefox/g01-s01.png",
+                "firefox/g01-s02.png",
+                "firefox/g02-s01.png"
+            ]
+        );
+        for shot in &shots {
+            assert!(root.join(shot).is_file(), "{shot} missing");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn no_artifacts_means_no_screenshots() {
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([finish(Verdict::Pass)]);
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(10, &["a"]),
+            Engine::Chromium,
+            &RunOptions::default(),
+            &Secrets::default(),
+        )
+        .await;
+        assert!(r.goals[0].steps[0].screenshot.is_none());
     }
 }
