@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
 
 const script = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const engines = (process.env.TEST_ENGINES ?? "chromium").split(",").map((e) => e.trim()).filter(Boolean);
@@ -64,6 +65,52 @@ for (const engine of engines) {
       await call("session.close", { sessionId });
     } finally {
       stop();
+    }
+  });
+}
+
+function serve(html) {
+  return new Promise((resolve) => {
+    const server = createServer((_, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(html);
+    });
+    server.listen(0, "127.0.0.1", () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+for (const engine of engines) {
+  test(`${engine}: navigations outside the allowed origins are blocked`, async () => {
+    const outside = await serve("<title>Outside</title><p>outside");
+    const home = await serve(`<title>Home</title><a href="${outside.origin}/x">Leave</a><img src="${outside.origin}/pixel">`);
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", { engine, headless: true, allowedOrigins: [home.origin] });
+      await call("page.goto", { sessionId, url: home.origin + "/" });
+      let obs = await call("page.observe", { sessionId });
+      const leave = refOf(obs.snapshot, /link "Leave"/);
+
+      // Clicking works, but the navigation it starts is stopped and reported.
+      const out = await call("page.act", { sessionId, action: { type: "click", element: leave } });
+      assert.equal(out.ok, true);
+      await new Promise((r) => setTimeout(r, 500));
+      obs = await call("page.observe", { sessionId });
+      assert.equal(obs.title, "Home");
+      assert.ok(obs.url.startsWith(home.origin), obs.url);
+      assert.deepEqual(
+        obs.events.filter((e) => e.kind === "blocked").map((e) => e.message),
+        [`${outside.origin}/x`],
+      );
+
+      // A direct navigation fails as an action.
+      const nav = await call("page.act", { sessionId, action: { type: "navigate", url: outside.origin } });
+      assert.equal(nav.ok, false);
+
+      await call("session.close", { sessionId });
+    } finally {
+      stop();
+      home.server.close();
+      outside.server.close();
     }
   });
 }

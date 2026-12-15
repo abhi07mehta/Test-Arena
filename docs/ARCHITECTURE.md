@@ -95,14 +95,14 @@ Rust and the Playwright sidecar talk JSON-RPC 2.0 over the sidecar's stdin/stdou
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport` | `sessionId` |
+| `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport`, `allowedOrigins` (empty = unrestricted) | `sessionId` |
 | `page.goto` | `sessionId`, `url` | `status`, `finalUrl` |
 | `page.observe` | `sessionId`, `screenshot` (bool), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
 | `page.act` | `sessionId`, `action`: `{type, ...}` with type click / fill (`element`, `value`) / press (`key`) / navigate (`url`) / scroll (`dy`) / wait (`ms`) | `ok`, `error` |
 | `page.evaluate` | `sessionId`, `script` (allow-listed: axe-core, web vitals) | JSON result |
 | `session.close` | `sessionId` | trace and video paths |
 
-The sidecar also pushes notifications (`console`, `pageerror`, `requestfailed`) which the core records against the current step.
+Page events (`console`, `pageerror`, `requestfailed`, `blocked`) are buffered by the sidecar and returned with the next `page.observe`; the core records them against that step.
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"page.act","params":{"sessionId":"firefox-1","action":{"type":"click","element":"e42"}}}
@@ -150,7 +150,7 @@ The model never sees secret values, and nothing leaves the machine except calls 
 
 - **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
 - **API keys.** Model provider keys also live in the keychain, never in plan files or the SQLite database.
-- **Scope guard.** Each plan has an allow-list of origins (default: the `base_url` origin). Navigation elsewhere is blocked and recorded as a finding.
+- **Scope guard.** Each plan has an allow-list of origins: the `base_url` origin plus `allowed_origins`. The core refuses `navigate` actions outside it, and the sidecar (given `allowedOrigins` at launch) answers any other main-frame navigation outside it with HTTP 204 so the browser stays put; both are recorded as `blocked_navigation` findings. Subresources from other origins still load.
 - **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block; the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.
 - **Sidecar sandbox.** `page.evaluate` only runs bundled, allow-listed scripts (axe-core, web-vitals); the model cannot send arbitrary JavaScript.
 - **No telemetry** by default; an opt-in, anonymous crash report can be added later and documented.

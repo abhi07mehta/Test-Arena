@@ -246,6 +246,9 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
         if let Some(e) = &r.error {
             let _ = writeln!(details, "  {} error: {e}", r.engine);
         }
+        for f in r.goals.iter().flat_map(|g| &g.findings) {
+            let _ = writeln!(details, "  {} finding: {}", r.engine, f.message);
+        }
         for g in r
             .goals
             .iter()
@@ -307,7 +310,14 @@ mod tests {
                 engine: Engine::Chromium,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
-                    GoalResult::not_run("Check out", Verdict::Pass, "ok"),
+                    GoalResult {
+                        findings: vec![testarena_core::Finding {
+                            kind: testarena_core::FindingKind::BlockedNavigation,
+                            step: 2,
+                            message: "navigation to https://ads.example/ blocked".into(),
+                        }],
+                        ..GoalResult::not_run("Check out", Verdict::Pass, "ok")
+                    },
                 ],
                 error: None,
             },
@@ -328,6 +338,10 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("chromium PASS"), "{s}");
+        assert!(
+            s.contains("chromium finding: navigation to https://ads.example/ blocked"),
+            "{s}"
+        );
     }
 
     #[test]

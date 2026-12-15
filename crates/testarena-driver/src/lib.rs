@@ -31,10 +31,16 @@ impl std::fmt::Display for Engine {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LaunchOptions {
     pub engine: Engine,
     pub headless: bool,
     pub viewport: Viewport,
+    /// Origins main-frame navigations may go to (e.g. `http://localhost:3000`).
+    /// Navigations elsewhere are dropped and reported as `blocked` events.
+    /// Empty means no restriction.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -71,7 +77,8 @@ pub struct Observation {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageEvent {
-    /// `console`, `pageerror` or `requestfailed`.
+    /// `console`, `pageerror`, `requestfailed` or `blocked` (a navigation
+    /// outside the allowed origins; `message` is its URL).
     pub kind: String,
     pub message: String,
 }
