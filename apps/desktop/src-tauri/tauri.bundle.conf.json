@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../../driver/dist/": "driver/dist/",
+      "../../../driver/node_modules/": "driver/node_modules/",
+      "../../../driver/package.json": "driver/package.json"
+    },
+    "category": "DeveloperTool",
+    "shortDescription": "AI-driven cross-browser testing",
+    "longDescription": "Test-Arena runs plain-language test plans against your web app in Chromium, Firefox and WebKit with an AI agent, and reports bugs with screenshots and evidence. Local-first: your data stays on your machine.",
+    "copyright": "Test-Arena contributors. MIT OR Apache-2.0.",
+    "licenseFile": "../../../LICENSE-MIT",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  }
+}
