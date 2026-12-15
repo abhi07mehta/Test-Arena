@@ -21,10 +21,15 @@ cd driver && npm install && npm run build
 
 ```bash
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-(cd driver && npm run build)
+scripts/ci-local.sh            # everything CI runs on Linux; logs in target/ci-local/
+scripts/ci-local.sh rust       # or just some stages: rust desktop driver e2e deny
 ```
+
+`ci-local.sh` needs Rust, Node 22, Playwright's Chromium (`cd driver && npx playwright install chromium`),
+`cargo install --locked cargo-deny`, and on Linux the Tauri system libraries (see `.github/workflows/ci.yml`).
+Maintainers gate pull requests with `scripts/ci-local.sh --report`, which records the result on the PR's
+head commit. GitHub Actions runs Linux after merges to `main` and the full Linux/macOS/Windows matrix nightly;
+add the `full-ci` label to a PR to run that matrix before merging.
 
 - One focused change per PR, with a clear description of what and why.
 - Add or update tests for behaviour changes.

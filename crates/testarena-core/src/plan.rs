@@ -186,6 +186,13 @@ impl Plan {
         Self::from_yaml(&std::fs::read_to_string(path)?)
     }
 
+    /// The same plan run in other browsers (e.g. from `--browsers`).
+    pub fn with_browsers(mut self, browsers: Vec<Engine>) -> Result<Self, PlanError> {
+        self.browsers = browsers;
+        self.validate()?;
+        Ok(self)
+    }
+
     /// Origins this plan may visit: `base_url`'s plus `allowed_origins`.
     pub fn scope(&self) -> Scope {
         Scope::new(
@@ -468,6 +475,20 @@ goals:
         assert_eq!(plan.browsers, vec![Engine::Chromium, Engine::Firefox]);
         assert_eq!(plan.budget.max_steps, 25);
         assert_eq!(plan.goals.len(), 2);
+    }
+
+    #[test]
+    fn with_browsers_overrides_and_validates() {
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nbrowsers: [chromium, firefox, webkit]\ngoals: [x]\n",
+        )
+        .unwrap();
+        let one = plan.clone().with_browsers(vec![Engine::Webkit]).unwrap();
+        assert_eq!(one.browsers, vec![Engine::Webkit]);
+        assert!(plan.clone().with_browsers(vec![]).is_err());
+        assert!(plan
+            .with_browsers(vec![Engine::Chromium, Engine::Chromium])
+            .is_err());
     }
 
     #[test]

@@ -1,0 +1,3 @@
+.claude/skills/** linguist-vendored=true
+.claude/agents/** linguist-vendored=true
+.claude/commands/** linguist-vendored=true
