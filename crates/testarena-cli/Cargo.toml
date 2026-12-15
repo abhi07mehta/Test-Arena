@@ -13,12 +13,11 @@ name = "test-arena"
 path = "src/main.rs"
 
 [dependencies]
-testarena-core.workspace = true
+testarena-core = { workspace = true, features = ["keychain"] }
 testarena-ai.workspace = true
 testarena-driver.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-keyring.workspace = true
 rpassword.workspace = true
 tokio.workspace = true
 tracing.workspace = true

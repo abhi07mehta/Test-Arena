@@ -104,7 +104,7 @@ Each run gets a folder, `test-arena-runs/<timestamp>/` by default (`--out` to ch
 | `crates/testarena-driver` | `BrowserDriver` trait and sidecar JSON-RPC client |
 | `crates/testarena-cli` | The `test-arena` command |
 | `driver/` | Playwright sidecar (TypeScript) |
-| `apps/desktop/` | Tauri desktop app (Phase 1) |
+| `apps/desktop/` | [Desktop app](apps/desktop/README.md) (Tauri 2 + React): open a plan, run it, see results |
 | `examples/plans/` | Sample plans |
 | `demo-app/` | [Demo shop with ten planted bugs](demo-app/README.md), for benchmarks and the e2e workflow |
 | `docs/` | [PRD](docs/PRD.md) and [architecture](docs/ARCHITECTURE.md) |

@@ -94,12 +94,15 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     const snapshot = truncateSnapshot(await s.page.ariaSnapshot({ mode: "ai" }), p.maxChars ?? MAX_SNAPSHOT_CHARS);
     let screenshot: string | null = null;
     if (typeof p.screenshotPath === "string") {
-      try {
-        await s.page.screenshot({ path: p.screenshotPath, timeout: 10_000 });
-        screenshot = p.screenshotPath;
-      } catch (e) {
-        // Evidence is best effort; a failed screenshot must not fail the step.
-        console.error(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`);
+      // Evidence is best effort: retry once (busy machines can be slow to
+      // paint), and never fail the step over a screenshot.
+      for (let attempt = 1; attempt <= 2 && screenshot === null; attempt++) {
+        try {
+          await s.page.screenshot({ path: p.screenshotPath, timeout: 10_000, animations: "disabled" });
+          screenshot = p.screenshotPath;
+        } catch (e) {
+          console.error(`screenshot attempt ${attempt} failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
     }
     const events = s.events.splice(0, s.events.length);

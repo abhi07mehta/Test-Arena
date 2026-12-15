@@ -24,7 +24,7 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] Run report: `report.json` + self-contained `report.html`
 - [x] Exploration mode (`mode: explore` with a step budget) that reports anything broken
 - [x] Demo app with planted bugs (`demo-app/`) and an `e2e.yml` workflow that runs it with a scripted provider
-- [ ] Desktop app skeleton (Tauri 2 + React): open a plan, run it, show the report
+- [x] Desktop app skeleton (Tauri 2 + React): open a plan, run it, show the report
 - [ ] Release workflow: CLI binaries for Linux/macOS/Windows on tag `v*`
 
 ## Phase 2: v0.2
@@ -56,3 +56,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Run report | [#10](https://github.com/abhi07mehta/Test-Arena/pull/10) |
 | 2026-12-15 | Exploration mode | [#11](https://github.com/abhi07mehta/Test-Arena/pull/11) |
 | 2026-12-15 | Demo app with planted bugs | [#12](https://github.com/abhi07mehta/Test-Arena/pull/12) |
+| 2026-12-15 | Desktop app skeleton | [#13](https://github.com/abhi07mehta/Test-Arena/pull/13) |

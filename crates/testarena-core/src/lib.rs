@@ -3,9 +3,11 @@
 //! See `docs/ARCHITECTURE.md` for how the pieces fit together.
 
 pub mod agent;
+pub mod keychain;
 pub mod plan;
 pub mod report;
 pub mod run;
+pub mod rundir;
 pub mod scope;
 pub mod secrets;
 
