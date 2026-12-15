@@ -25,7 +25,7 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] Exploration mode (`mode: explore` with a step budget) that reports anything broken
 - [x] Demo app with planted bugs (`demo-app/`) and an `e2e.yml` workflow that runs it with a scripted provider
 - [x] Desktop app skeleton (Tauri 2 + React): open a plan, run it, show the report
-- [ ] Release workflow: CLI binaries for Linux/macOS/Windows on tag `v*`
+- [x] Release workflow: CLI binaries for Linux/macOS/Windows on tag `v*`
 - [ ] Cost budget (PRD F10): count tokens per model call, estimate cost from a price table, stop at `budget.max_cost_usd`, show cost in the report and summary
 - [ ] Viewport presets (PRD F7): `viewport: desktop | tablet | phone` in plans
 
@@ -59,3 +59,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Exploration mode | [#11](https://github.com/abhi07mehta/Test-Arena/pull/11) |
 | 2026-12-15 | Demo app with planted bugs | [#12](https://github.com/abhi07mehta/Test-Arena/pull/12) |
 | 2026-12-15 | Desktop app skeleton | [#13](https://github.com/abhi07mehta/Test-Arena/pull/13) |
+| 2026-12-15 | Release | [#14](https://github.com/abhi07mehta/Test-Arena/pull/14) |
