@@ -9,7 +9,7 @@ use std::sync::Arc;
 use testarena_core::{history, keychain, rundir};
 use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
-use testarena_driver::{SidecarDriver, Viewport};
+use testarena_driver::{Engine, SidecarDriver, Viewport};
 
 const SIDECAR_MISSING: &str = "browser sidecar not found (driver/dist/index.js); in a source checkout run `cd driver && npm install && npm run build`, or pass --driver / set TESTARENA_DRIVER";
 
@@ -88,6 +88,9 @@ struct RunArgs {
     /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
     #[arg(long, value_parser = Viewport::parse)]
     viewport: Option<Viewport>,
+    /// Run in these browsers instead of the plan's, e.g. `--browsers chromium,webkit`.
+    #[arg(long, value_delimiter = ',')]
+    browsers: Option<Vec<Engine>>,
     /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
     #[arg(long)]
     model: Option<String>,
@@ -255,6 +258,7 @@ async fn run(args: RunArgs) -> Result<()> {
         plan: plan_path,
         headed,
         viewport,
+        browsers,
         model: model_override,
         out,
         driver: script,
@@ -264,7 +268,11 @@ async fn run(args: RunArgs) -> Result<()> {
     } = args;
     let (plan_path, out, node) = (plan_path.as_path(), out.as_path(), node.as_str());
     let model_override = model_override.as_deref();
-    let plan = Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
+    let mut plan =
+        Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
+    if let Some(browsers) = browsers {
+        plan = plan.with_browsers(browsers)?;
+    }
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
     )?;

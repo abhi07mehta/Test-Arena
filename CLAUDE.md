@@ -9,13 +9,25 @@ Test-Arena is an open-source, local-first, AI-driven cross-browser testing tool.
 3. Implement the item in small, reviewable commits. Add tests for every behaviour change.
 4. Push the branch and open a PR. GraphQL (`gh pr create`) is blocked in cloud sessions; use REST:
    `gh api repos/abhi07mehta/Test-Arena/pulls -f title='…' -f head='auto/<slug>' -f base=main -f body='…'`
-5. Wait for CI on the PR: `gh api 'repos/abhi07mehta/Test-Arena/actions/runs?branch=auto/<slug>' --jq '.workflow_runs[0] | [.id,.status,.conclusion]'`,
-   then `gh api repos/abhi07mehta/Test-Arena/actions/runs/<id>/jobs` for job results and logs.
-   CI is the compiler: the cloud workspace usually cannot download crates, so never claim code compiles until CI is green.
-   Fix until green, then squash-merge: `gh api -X PUT repos/abhi07mehta/Test-Arena/pulls/<n>/merge -f merge_method=squash`.
+5. Gate the PR locally, not on GitHub Actions (minutes are scarce): with a clean worktree on the PR's head commit run
+   `scripts/ci-local.sh --report`. It runs fmt, clippy, tests, the driver and desktop builds, the demo-shop E2E (Chromium)
+   and `cargo deny`, then posts a `local-ci` commit status. Fix until it passes, then squash-merge:
+   `gh api -X PUT repos/abhi07mehta/Test-Arena/pulls/<n>/merge -f merge_method=squash`.
+   Only add the `full-ci` label (or run the CI workflow by hand) when a change is OS-specific (paths, process spawning, packaging)
+   so macOS and Windows run before merge. After merging, check the Linux CI run on `main`:
+   `gh api 'repos/abhi07mehta/Test-Arena/actions/runs?branch=main' --jq '.workflow_runs[:3][] | [.name,.status,.conclusion]'`.
    (Deleting branches may be refused by the proxy; leaving merged `auto/*` branches is fine.)
 6. Tick the item in `docs/PROGRESS.md`, add a one-line entry to its log (date, item, PR link), commit to `main`.
 7. One item per session unless the item is tiny. Stop rather than leave `main` red.
+
+## Engineering skills
+
+Addy Osmani's agent-skills are vendored in `.claude/skills` (MIT, pinned; see `.claude/skills/VENDORED.md`; update with
+`scripts/sync-agent-skills.sh <commit>`, never by hand). Use them as the default workflow:
+`spec-driven-development` and `planning-and-task-breakdown` before larger items, `incremental-implementation` and
+`test-driven-development` while building, `frontend-ui-engineering` + `accessibility-engineering` for any UI change
+(follow `docs/DESIGN.md`), `security-and-hardening` for anything touching secrets, scope or the sidecar, and
+`code-review-and-quality` (or `/quality-review`) on every diff before merging. `/ship` runs the release checklist.
 
 ## Rules
 

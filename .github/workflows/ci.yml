@@ -1,16 +1,52 @@
 name: CI
 
+# PRs are gated by scripts/ci-local.sh (the "local-ci" commit status) to save
+# Actions minutes. GitHub runs Linux after each merge to main, the full
+# Linux/macOS/Windows matrix nightly, and anything on demand
+# (Actions > CI > Run workflow, or label a PR `full-ci`).
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".claude/**"]
   pull_request:
+    types: [labeled, synchronize]
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      all_os:
+        description: Also run macOS and Windows
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Pick platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - id: pick
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = pull_request ] \
+             || [ "${{ inputs.all_os }}" = true ]; then
+            echo 'os=["ubuntu-latest","macos-15-intel","windows-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
     name: Rust (${{ matrix.os }})
+    needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -19,7 +55,7 @@ jobs:
         # macOS runs on the Intel pool: arm64 macOS jobs were repeatedly
         # cancelled after waiting for a runner. The code has no
         # architecture-specific parts; release builds still produce arm64.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.os) }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -30,8 +66,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  deny:
+    name: Licenses and advisories
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: scripts/ci-local.sh deny
+
   driver:
     name: Playwright sidecar
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -42,7 +91,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm test
@@ -51,6 +100,7 @@ jobs:
 
   desktop:
     name: Desktop app (Linux)
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -71,7 +121,7 @@ jobs:
       - name: Build the UI
         working-directory: apps/desktop
         run: |
-          npm install
+          npm ci
           npm run build
       - name: Check the Tauri app
         working-directory: apps/desktop/src-tauri

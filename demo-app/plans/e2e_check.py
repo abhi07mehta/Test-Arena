@@ -2,6 +2,7 @@
 
 usage: python3 demo-app/plans/e2e_check.py <run folder>
 """
+import os
 import json
 import pathlib
 import sys
@@ -22,6 +23,9 @@ expected_verdicts = ["pass", "fail", "fail", "fail", "fail", "pass"]
 plan = (pathlib.Path(__file__).parent / "e2e.yaml").read_text()
 planned = next(l for l in plan.splitlines() if l.startswith("browsers:"))
 planned = [e.strip() for e in planned.split("[", 1)[1].split("]", 1)[0].split(",")]
+# Set when the run was narrowed with `--browsers` (e.g. by scripts/ci-local.sh).
+if os.environ.get("E2E_BROWSERS"):
+    planned = [e.strip() for e in os.environ["E2E_BROWSERS"].split(",")]
 secret = sys.argv[2] if len(sys.argv) > 2 else None
 
 for browser in report["browsers"]:

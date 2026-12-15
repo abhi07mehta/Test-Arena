@@ -2,16 +2,22 @@ name: E2E
 
 # Runs the demo shop through the whole pipeline (sidecar, agent loop, secrets,
 # scope guard, findings, reports) with a scripted "model": no API key needed.
+# PRs run this locally via scripts/ci-local.sh (Chromium); GitHub runs all
+# three browsers after merges to main and nightly.
 on:
   push:
     branches: [main]
-  pull_request:
+    paths-ignore: ["**.md", "docs/**", ".claude/**"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   demo-shop:
@@ -28,7 +34,7 @@ jobs:
       - name: Build the sidecar and install browsers
         working-directory: driver
         run: |
-          npm install
+          npm ci
           npm run build
           npx playwright install --with-deps chromium firefox webkit
       - run: cargo build -p testarena-cli
