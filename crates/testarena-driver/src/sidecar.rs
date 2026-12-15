@@ -190,9 +190,9 @@ impl BrowserDriver for SidecarDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    /// A stand-in sidecar that answers `slow` after 600 ms and `fast` at once,
+    /// A stand-in sidecar that answers `slow` after 1.5 s and `fast` at once,
     /// so responses come back out of order.
     const FAKE: &str = r#"
 const rl = require("readline").createInterface({ input: process.stdin });
@@ -200,7 +200,7 @@ rl.on("line", (line) => {
   const req = JSON.parse(line);
   const reply = () => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { method: req.method } }) + "\n");
   if (req.method === "fail") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "nope" } }) + "\n");
-  else if (req.method === "slow") setTimeout(reply, 600);
+  else if (req.method === "slow") setTimeout(reply, 1500);
   else reply();
 });
 "#;
@@ -234,23 +234,23 @@ rl.on("line", (line) => {
         let Some(driver) = fake_sidecar("concurrent") else {
             return;
         };
-        let start = Instant::now();
-        let (slow, fast) = with_timeout(async {
-            tokio::join!(driver.call::<Value>("slow", json!({})), async {
-                // Let `slow` go out first.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let v = driver.call::<Value>("fast", json!({})).await;
-                (v, start.elapsed())
-            })
-        })
-        .await;
-        assert_eq!(slow.unwrap()["method"], "slow");
-        let (fast, fast_at) = fast;
-        assert_eq!(fast.unwrap()["method"], "fast");
-        assert!(
-            fast_at < Duration::from_millis(500),
-            "fast waited for slow: {fast_at:?}"
-        );
+        // `slow` goes out first; if requests were serialized, `fast` could not
+        // even be sent until `slow` answered, so it would finish second.
+        let order = StdMutex::new(Vec::new());
+        let call = |method: &'static str, delay_ms: u64| {
+            let (driver, order) = (&driver, &order);
+            async move {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                let v = driver.call::<Value>(method, json!({})).await.unwrap();
+                order.lock().unwrap().push(method);
+                v
+            }
+        };
+        let (slow, fast) =
+            with_timeout(async { tokio::join!(call("slow", 0), call("fast", 50)) }).await;
+        assert_eq!(slow["method"], "slow");
+        assert_eq!(fast["method"], "fast");
+        assert_eq!(*order.lock().unwrap(), ["fast", "slow"]);
     }
 
     #[tokio::test]
