@@ -87,6 +87,10 @@ echo "$PASSWORD" | test-arena secret set TEST_USER_PASSWORD
 
 The agent writes `{{TEST_USER_PASSWORD}}`; the value is filled in only when the action reaches the browser and is masked back to the placeholder in everything the model, logs and reports see. On CI or machines without a keychain, set `TESTARENA_SECRET_TEST_USER_PASSWORD` instead.
 
+### Evidence
+
+Each run gets a folder, `test-arena-runs/<timestamp>/` by default (`--out` to change it), with one screenshot per step per browser (`chromium/g01-s03.png` = goal 1, step 3). Console errors, uncaught exceptions, failed requests and 4xx/5xx responses are recorded with each step and shown to the agent. Screenshots show the page as it is, including any text typed into visible fields; password fields stay dotted.
+
 ## Repository layout
 
 | Path | What it is |

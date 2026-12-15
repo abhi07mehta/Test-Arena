@@ -63,6 +63,10 @@ pub struct AgentContext {
     pub snapshot: String,
     /// Short descriptions of previous steps, oldest first.
     pub history: Vec<String>,
+    /// Errors the page reported since the last step (console errors, uncaught
+    /// exceptions, failed or 4xx/5xx requests). Untrusted page content.
+    #[serde(default)]
+    pub events: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

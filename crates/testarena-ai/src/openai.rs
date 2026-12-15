@@ -193,6 +193,7 @@ mod tests {
             url: "http://localhost/".into(),
             snapshot: "- link \"Pricing\"".into(),
             history: vec![],
+            events: vec![],
         }
     }
 

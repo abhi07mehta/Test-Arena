@@ -51,6 +51,9 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
       if (m.type() === "error") events.push({ kind: "console", message: m.text() });
     });
     page.on("pageerror", (e) => events.push({ kind: "pageerror", message: e.message }));
+    page.on("response", (r) => {
+      if (r.status() >= 400) events.push({ kind: "http", message: `${r.status()} ${r.request().method()} ${r.url()}` });
+    });
     page.on("requestfailed", (r) =>
       events.push({ kind: "requestfailed", message: `${r.method()} ${r.url()} ${r.failure()?.errorText ?? ""}` }),
     );
@@ -89,8 +92,18 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
   async "page.observe"(p) {
     const s = session(p.sessionId);
     const snapshot = truncateSnapshot(await s.page.ariaSnapshot({ mode: "ai" }), p.maxChars ?? MAX_SNAPSHOT_CHARS);
+    let screenshot: string | null = null;
+    if (typeof p.screenshotPath === "string") {
+      try {
+        await s.page.screenshot({ path: p.screenshotPath, timeout: 10_000 });
+        screenshot = p.screenshotPath;
+      } catch (e) {
+        // Evidence is best effort; a failed screenshot must not fail the step.
+        console.error(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     const events = s.events.splice(0, s.events.length);
-    return { url: s.page.url(), title: await s.page.title(), snapshot, events, screenshot: null };
+    return { url: s.page.url(), title: await s.page.title(), snapshot, events, screenshot };
   },
 
   // `element` is a ref from the latest observation (`e5`); anything else is

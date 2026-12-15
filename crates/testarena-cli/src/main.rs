@@ -44,6 +44,9 @@ enum Command {
         /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
         #[arg(long)]
         model: Option<String>,
+        /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
+        #[arg(long, default_value = "test-arena-runs")]
+        out: PathBuf,
         /// Path to the built sidecar entry point.
         #[arg(long, default_value = "driver/dist/index.js")]
         driver: PathBuf,
@@ -97,9 +100,10 @@ async fn main() -> Result<()> {
             plan,
             headed,
             model,
+            out,
             driver,
             node,
-        } => run(&plan, headed, model.as_deref(), &driver, &node).await,
+        } => run(&plan, headed, model.as_deref(), &out, &driver, &node).await,
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -143,6 +147,7 @@ async fn run(
     plan_path: &Path,
     headed: bool,
     model_override: Option<&str>,
+    out: &Path,
     script: &Path,
     node: &str,
 ) -> Result<()> {
@@ -159,9 +164,11 @@ async fn run(
         );
     }
     let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, script)?);
+    let run_dir = create_run_dir(out, std::time::SystemTime::now())?;
     let opts = RunOptions {
         headless: !headed,
         viewport: Viewport::DESKTOP,
+        artifacts: Some(run_dir.clone()),
     };
 
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
@@ -181,6 +188,7 @@ async fn run(
     )
     .await;
     print!("{}", summary(&plan, &results));
+    println!("\nEvidence: {}", run_dir.display());
 
     let failed = results.iter().filter(|r| !r.passed()).count();
     if failed > 0 {
@@ -188,6 +196,51 @@ async fn run(
     }
     println!("all goals passed in {} browser(s)", results.len());
     Ok(())
+}
+
+/// `YYYYMMDD-HHMMSS` in UTC.
+fn timestamp(now: std::time::SystemTime) -> String {
+    let secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
+}
+
+/// Create a fresh, absolute run folder under `out`.
+fn create_run_dir(out: &Path, now: std::time::SystemTime) -> Result<PathBuf> {
+    std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let out = out.canonicalize()?;
+    let stamp = timestamp(now);
+    for n in 1.. {
+        let dir = if n == 1 {
+            out.join(&stamp)
+        } else {
+            out.join(format!("{stamp}-{n}"))
+        };
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("creating {}", dir.display())),
+        }
+    }
+    unreachable!()
 }
 
 fn verdict_label(v: testarena_ai::Verdict) -> &'static str {
@@ -342,6 +395,26 @@ mod tests {
             s.contains("chromium finding: navigation to https://ads.example/ blocked"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn timestamps_are_utc_and_sortable() {
+        let at = |secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        assert_eq!(timestamp(at(0)), "19700101-000000");
+        assert_eq!(timestamp(at(951_782_400)), "20000229-000000");
+        assert_eq!(timestamp(at(1_797_340_335)), "20261215-131215");
+    }
+
+    #[test]
+    fn run_dirs_never_collide() {
+        let out = std::env::temp_dir().join(format!("testarena-runs-{}", std::process::id()));
+        let now = std::time::SystemTime::now();
+        let a = create_run_dir(&out, now).unwrap();
+        let b = create_run_dir(&out, now).unwrap();
+        assert_ne!(a, b);
+        assert!(a.is_absolute() && a.is_dir() && b.is_dir());
+        assert!(b.to_string_lossy().ends_with("-2"));
+        std::fs::remove_dir_all(&out).unwrap();
     }
 
     #[test]

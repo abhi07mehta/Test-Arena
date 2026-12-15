@@ -3,6 +3,7 @@
 use crate::scope::Scope;
 use crate::secrets::Secrets;
 use serde::Serialize;
+use std::path::Path;
 use testarena_ai::{Action, AgentContext, AgentDecision, ModelProvider, Verdict};
 use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId};
 
@@ -11,6 +12,10 @@ use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, Ses
 pub struct StepRecord {
     pub index: u32,
     pub url: String,
+    pub title: String,
+    /// Screenshot taken before deciding, relative to the run folder
+    /// (e.g. `chromium/g01-s03.png`).
+    pub screenshot: Option<String>,
     pub decision: AgentDecision,
     pub ok: bool,
     pub error: Option<String>,
@@ -64,6 +69,10 @@ pub struct GoalEnv<'a> {
     pub max_steps: u32,
     pub secrets: &'a Secrets,
     pub scope: &'a Scope,
+    /// Folder for this browser's screenshots; `None` takes none.
+    pub evidence_dir: Option<&'a Path>,
+    /// Position of the goal in the plan, for file names.
+    pub goal_index: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +95,8 @@ pub async fn run_goal(
         max_steps,
         secrets,
         scope,
+        evidence_dir,
+        goal_index,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
@@ -93,7 +104,21 @@ pub async fn run_goal(
 
     for index in 0..max_steps {
         // Observe. Secret values are masked before anything else sees them.
-        let mut obs = driver.observe(session).await?;
+        let shot = evidence_dir.map(|dir| {
+            let file = format!("g{:02}-s{:02}.png", goal_index + 1, index + 1);
+            (dir.join(&file), file)
+        });
+        let mut obs = driver
+            .observe(session, shot.as_ref().map(|(path, _)| path.as_path()))
+            .await?;
+        // Store the path relative to the run folder: `<engine dir>/<file>`.
+        let screenshot = match (&obs.screenshot, &shot, evidence_dir) {
+            (Some(_), Some((_, file)), Some(dir)) => Some(match dir.file_name() {
+                Some(d) => format!("{}/{file}", d.to_string_lossy()),
+                None => file.clone(),
+            }),
+            _ => None,
+        };
         obs.url = secrets.mask(&obs.url);
         obs.title = secrets.mask(&obs.title);
         obs.snapshot = secrets.mask(&obs.snapshot);
@@ -118,6 +143,12 @@ pub async fn run_goal(
             url: obs.url.clone(),
             snapshot: obs.snapshot.clone(),
             history: history.clone(),
+            events: obs
+                .events
+                .iter()
+                .filter(|e| e.kind != "blocked") // already noted in the history
+                .map(|e| format!("{}: {}", e.kind, e.message))
+                .collect(),
         };
         let decision = model.next_decision(&ctx).await?;
 
@@ -127,6 +158,8 @@ pub async fn run_goal(
                 steps.push(StepRecord {
                     index,
                     url: obs.url,
+                    title: obs.title,
+                    screenshot,
                     decision: decision.clone(),
                     ok: true,
                     error: None,
@@ -178,6 +211,8 @@ pub async fn run_goal(
                 steps.push(StepRecord {
                     index,
                     url: obs.url,
+                    title: obs.title,
+                    screenshot,
                     decision: decision.clone(),
                     ok: outcome.ok,
                     error: outcome.error,
@@ -209,6 +244,8 @@ pub(crate) mod tests {
             max_steps,
             secrets,
             scope,
+            evidence_dir: None,
+            goal_index: 0,
         }
     }
 
@@ -245,7 +282,14 @@ pub(crate) mod tests {
             self.visited.lock().unwrap().push(url.to_string());
             Ok(())
         }
-        async fn observe(&self, _: &SessionId) -> Result<Observation, DriverError> {
+        async fn observe(
+            &self,
+            _: &SessionId,
+            screenshot: Option<&Path>,
+        ) -> Result<Observation, DriverError> {
+            if let Some(path) = screenshot {
+                std::fs::write(path, b"png").unwrap();
+            }
             let snapshot = self
                 .page_text
                 .lock()
@@ -258,7 +302,7 @@ pub(crate) mod tests {
                 title: "Home".into(),
                 snapshot,
                 events,
-                ..Default::default()
+                screenshot: screenshot.map(|p| p.to_string_lossy().into_owned()),
             })
         }
         async fn act(&self, _: &SessionId, action: &Action) -> Result<ActionOutcome, DriverError> {

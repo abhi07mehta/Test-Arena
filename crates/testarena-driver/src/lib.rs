@@ -70,14 +70,15 @@ pub struct Observation {
     /// Console errors, page errors and failed requests since the last observation.
     #[serde(default)]
     pub events: Vec<PageEvent>,
-    /// Path to a screenshot, when one was requested.
+    /// Path of the screenshot, when one was requested and taken.
     #[serde(default)]
     pub screenshot: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageEvent {
-    /// `console`, `pageerror`, `requestfailed` or `blocked` (a navigation
+    /// `console`, `pageerror`, `requestfailed`, `http` (a 4xx/5xx response:
+    /// `"<status> <method> <url>"`) or `blocked` (a navigation
     /// outside the allowed origins; `message` is its URL).
     pub kind: String,
     pub message: String,
@@ -105,7 +106,12 @@ pub enum DriverError {
 pub trait BrowserDriver: Send + Sync {
     async fn launch(&self, opts: LaunchOptions) -> Result<SessionId, DriverError>;
     async fn goto(&self, session: &SessionId, url: &str) -> Result<(), DriverError>;
-    async fn observe(&self, session: &SessionId) -> Result<Observation, DriverError>;
+    /// Snapshot the page. With `screenshot`, also save a PNG there.
+    async fn observe(
+        &self,
+        session: &SessionId,
+        screenshot: Option<&std::path::Path>,
+    ) -> Result<Observation, DriverError>;
     async fn act(&self, session: &SessionId, action: &Action)
         -> Result<ActionOutcome, DriverError>;
     async fn close(&self, session: &SessionId) -> Result<(), DriverError>;
