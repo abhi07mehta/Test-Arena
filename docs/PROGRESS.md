@@ -59,4 +59,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Exploration mode | [#11](https://github.com/abhi07mehta/Test-Arena/pull/11) |
 | 2026-12-15 | Demo app with planted bugs | [#12](https://github.com/abhi07mehta/Test-Arena/pull/12) |
 | 2026-12-15 | Desktop app skeleton | [#13](https://github.com/abhi07mehta/Test-Arena/pull/13) |
-| 2026-12-15 | Release | [#14](https://github.com/abhi07mehta/Test-Arena/pull/14) |
+| 2026-12-15 | Release workflow | [#14](https://github.com/abhi07mehta/Test-Arena/pull/14) |
