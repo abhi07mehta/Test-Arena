@@ -34,12 +34,14 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] WebKit in CI and docs
 - [x] axe-core accessibility scan per page
 - [x] Export a passing run as a Playwright TypeScript test
-- [ ] SQLite run history and "what changed since last run"
-- [ ] Video and Playwright trace per run
+- [x] SQLite run history and "what changed since last run"
+- [x] Video and Playwright trace per run
 
 ## Questions for the owner
 
-(none yet)
+- **Phase gates need real model runs.** The PRD gates (8 of 10 planted bugs found, 9 of 10 stable verdicts) can only be measured with a real model. CI and these sessions have no API key and must not spend money. Which model and budget should be used? A suggestion: run `demo-app/plans/explore.yaml` 10 times with `anthropic/claude-sonnet-5-5` and `budget.max_cost_usd`, then score the reports against `demo-app/BUGS.md`.
+- **Low temperature (PRD risk table).** Current Claude models reject `temperature`, so the Anthropic provider no longer sends it. Stability has to come from the prompt, the fixed action set and evidence-backed verdicts. Is that acceptable, or should the gate include a repeat-on-fail option?
+- **axe-core is MPL-2.0.** It is installed as an unmodified npm dependency of the sidecar, which the MPL allows alongside MIT/Apache code. Confirm that this is fine for releases.
 
 ## Log
 
@@ -65,3 +67,5 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | WebKit in CI | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
 | 2026-12-15 | axe-core accessibility scan | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
 | 2026-12-15 | Playwright test export | [#16](https://github.com/abhi07mehta/Test-Arena/pull/16) |
+| 2026-12-15 | Run history | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |
+| 2026-12-15 | Video and traces | [#17](https://github.com/abhi07mehta/Test-Arena/pull/17) |

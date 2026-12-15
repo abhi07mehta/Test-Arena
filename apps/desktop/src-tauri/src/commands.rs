@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
-use testarena_core::{keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport};
+use testarena_core::{
+    history, keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport,
+};
 use testarena_driver::{BrowserDriver, SidecarDriver};
 
 /// What a finished run hands back to the UI.
@@ -16,9 +18,30 @@ pub struct RunOutcome {
     pub report_path: String,
 }
 
+/// A plan as the UI shows it, with the cost estimate worked out.
+#[derive(serde::Serialize)]
+pub struct PlanInfo {
+    #[serde(flatten)]
+    pub plan: Plan,
+    pub max_model_calls: u64,
+    /// Rough estimate in US dollars if every step is used; `None` when the
+    /// model has no known price.
+    pub estimated_max_cost_usd: Option<f64>,
+}
+
 #[tauri::command]
-pub fn load_plan(path: String) -> Result<Plan, String> {
-    Plan::load(Path::new(&path)).map_err(|e| e.to_string())
+pub fn load_plan(path: String) -> Result<PlanInfo, String> {
+    let plan = Plan::load(Path::new(&path)).map_err(|e| e.to_string())?;
+    let estimate = plan
+        .model
+        .as_deref()
+        .and_then(|m| plan.price_for(m))
+        .map(|p| plan.estimated_max_cost(p));
+    Ok(PlanInfo {
+        max_model_calls: plan.max_model_calls(),
+        estimated_max_cost_usd: estimate,
+        plan,
+    })
 }
 
 /// Run a plan in all its browsers and write the report next to the plan,
@@ -74,6 +97,8 @@ async fn run(
         headless: !headed,
         viewport: None,
         artifacts: Some(run_dir.clone()),
+        video: false,
+        trace: false,
     };
     let model_name = model.name().to_string();
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
@@ -85,7 +110,7 @@ async fn run(
         Arc::new(secrets),
     )
     .await;
-    let report = RunReport::new(
+    let mut report = RunReport::new(
         &plan,
         &model_name,
         rundir::iso8601(started),
@@ -93,6 +118,10 @@ async fn run(
         results,
     )
     .with_usage(model.usage(), plan.price_for(&model_name));
+    let db = plan_dir.join("test-arena-runs").join(history::DB_FILE);
+    if let Err(e) = history::compare_and_record(&db, &mut report, &run_dir) {
+        eprintln!("warning: {e}; this run is not in the history");
+    }
     report.write(&run_dir)?;
     Ok(RunOutcome {
         report,
@@ -109,8 +138,18 @@ mod tests {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/plans");
         for name in ["smoke.yaml", "checkout.yaml", "explore.yaml"] {
             let plan = load_plan(examples.join(name).to_string_lossy().into_owned()).unwrap();
-            assert!(!plan.goals.is_empty(), "{name}");
+            assert!(!plan.plan.goals.is_empty(), "{name}");
+            assert!(plan.max_model_calls > 0, "{name}");
         }
+        // checkout.yaml uses a priced Anthropic model.
+        let checkout = load_plan(
+            examples
+                .join("checkout.yaml")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .unwrap();
+        assert!(checkout.estimated_max_cost_usd.is_some_and(|c| c > 0.0));
         assert!(load_plan("/no/such/plan.yaml".into()).is_err());
     }
 

@@ -15,6 +15,9 @@ pub struct RunOptions {
     pub headless: bool,
     /// Overrides the plan's viewport.
     pub viewport: Option<Viewport>,
+    /// Record video / a trace even if the plan does not ask for it.
+    pub video: bool,
+    pub trace: bool,
     /// Run folder for evidence. Each browser saves its screenshots in a
     /// sub-folder named after the engine. `None` saves nothing.
     pub artifacts: Option<PathBuf>,
@@ -25,6 +28,8 @@ impl Default for RunOptions {
         Self {
             headless: true,
             viewport: None,
+            video: false,
+            trace: false,
             artifacts: None,
         }
     }
@@ -36,6 +41,11 @@ pub struct BrowserResult {
     pub engine: Engine,
     #[serde(default = "desktop")]
     pub viewport: Viewport,
+    /// Recordings relative to the run folder, e.g. `chromium/video.webm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<String>,
     /// One entry per plan goal, in plan order.
     pub goals: Vec<GoalResult>,
     /// Set when the browser could not be launched or the run broke down.
@@ -91,6 +101,8 @@ pub async fn run_browser(
     let mut result = BrowserResult {
         engine,
         viewport,
+        video: None,
+        trace: None,
         goals: Vec::new(),
         error: None,
     };
@@ -108,6 +120,11 @@ pub async fn run_browser(
             headless: opts.headless,
             viewport,
             allowed_origins: scope.origins().to_vec(),
+            record_video: evidence_dir
+                .as_ref()
+                .filter(|_| opts.video || plan.evidence.video)
+                .cloned(),
+            trace: evidence_dir.is_some() && (opts.trace || plan.evidence.trace),
         })
         .await
     {
@@ -191,8 +208,23 @@ pub async fn run_browser(
         }
     }
 
-    if let Err(e) = driver.close(&session).await {
-        tracing::warn!(%engine, "closing session failed: {e}");
+    let trace_path = evidence_dir
+        .as_ref()
+        .filter(|_| opts.trace || plan.evidence.trace)
+        .map(|d| d.join("trace.zip"));
+    match driver.close(&session, trace_path.as_deref()).await {
+        Ok(files) => {
+            // Paths in the report are relative to the run folder.
+            let rel = |p: Option<PathBuf>| {
+                p.and_then(|p| {
+                    p.file_name()
+                        .map(|f| format!("{engine}/{}", f.to_string_lossy()))
+                })
+            };
+            result.video = rel(files.video);
+            result.trace = rel(files.trace);
+        }
+        Err(e) => tracing::warn!(%engine, "closing session failed: {e}"),
     }
     result
 }
@@ -245,6 +277,8 @@ pub async fn run_plan(
             r.unwrap_or_else(|| BrowserResult {
                 engine,
                 viewport: opts.viewport.unwrap_or(plan.viewport),
+                video: None,
+                trace: None,
                 goals: Vec::new(),
                 error: Some("the browser task crashed".into()),
             })
@@ -310,6 +344,44 @@ mod tests {
             driver.visited.lock().unwrap().as_slice(),
             ["http://localhost/"]
         );
+    }
+
+    #[tokio::test]
+    async fn traces_are_saved_in_the_browser_folder() {
+        let dir = std::env::temp_dir().join(format!("ta-trace-{}", std::process::id()));
+        let driver = FakeDriver::default();
+        let model = ScriptedProvider::new([finish(Verdict::Pass)]);
+        let opts = RunOptions {
+            artifacts: Some(dir.clone()),
+            trace: true,
+            ..RunOptions::default()
+        };
+        let r = run_browser(
+            &driver,
+            &model,
+            &plan(5, &["g"]),
+            Engine::Firefox,
+            &opts,
+            &Secrets::default(),
+        )
+        .await;
+        assert_eq!(r.trace.as_deref(), Some("firefox/trace.zip"));
+        assert_eq!(r.video, None);
+        // Without a run folder nothing is recorded.
+        let r = run_browser(
+            &driver,
+            &ScriptedProvider::new([finish(Verdict::Pass)]),
+            &plan(5, &["g"]),
+            Engine::Firefox,
+            &RunOptions {
+                trace: true,
+                ..RunOptions::default()
+            },
+            &Secrets::default(),
+        )
+        .await;
+        assert_eq!(r.trace, None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]

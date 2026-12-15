@@ -4,6 +4,8 @@
 // to stdout (one per line). Logs go to stderr so they never corrupt the protocol.
 // See docs/ARCHITECTURE.md, "Driver protocol".
 
+import { rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
@@ -74,7 +76,14 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     const engine = engines[p.engine as Engine];
     if (!engine) throw new Error(`unknown engine ${p.engine}`);
     const browser = await engine.launch({ headless: p.headless ?? true });
-    const page = await browser.newPage(pageOptions(p.engine as Engine, p.viewport));
+    const opts = pageOptions(p.engine as Engine, p.viewport);
+    const page = await browser.newPage({
+      ...opts,
+      ...(typeof p.recordVideo === "string" ? { recordVideo: { dir: p.recordVideo, size: opts.viewport } } : {}),
+    });
+    if (p.trace === true) {
+      await page.context().tracing.start({ screenshots: true, snapshots: true });
+    }
     const events: Session["events"] = [];
     page.on("console", (m) => {
       if (m.type() === "error") events.push({ kind: "console", message: m.text() });
@@ -186,11 +195,42 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
         throw new Error(`script ${String(p.script)} is not allowed`);
     }
   },
+  // Saves the trace (when started and `tracePath` is given) and returns the
+  // paths of the trace and the video, if any.
   async "session.close"(p) {
     const s = session(p.sessionId);
     sessions.delete(String(p.sessionId));
-    await s.browser.close();
-    return {};
+    let trace: string | null = null;
+    let videoPath: string | null = null;
+    // Evidence is best effort; the browser process is closed whatever fails.
+    try {
+      if (typeof p.tracePath === "string") {
+        try {
+          await s.page.context().tracing.stop({ path: p.tracePath });
+          trace = p.tracePath;
+        } catch (e) {
+          console.error(`saving the trace failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      const video = s.page.video();
+      await s.page.context().close(); // finishes the video file
+      if (video) {
+        try {
+          const raw = await video.path();
+          // Playwright names videos randomly; give it a stable name.
+          videoPath = join(dirname(raw), "video.webm");
+          await rename(raw, videoPath);
+        } catch (e) {
+          console.error(`saving the video failed: ${e instanceof Error ? e.message : String(e)}`);
+          videoPath = null;
+        }
+      }
+    } catch (e) {
+      console.error(`closing the page failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      await s.browser.close().catch(() => {});
+    }
+    return { trace, video: videoPath };
   },
 };
 

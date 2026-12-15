@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use testarena_core::{keychain, rundir};
+use testarena_core::{history, keychain, rundir};
 use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
@@ -39,29 +39,7 @@ enum Command {
     /// Run a plan: the AI agent works through each goal in each browser.
     ///
     /// Exits with a non-zero code when any goal does not pass.
-    Run {
-        plan: PathBuf,
-        /// Show the browser windows.
-        #[arg(long)]
-        headed: bool,
-        /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
-        #[arg(long, value_parser = Viewport::parse)]
-        viewport: Option<Viewport>,
-        /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
-        #[arg(long)]
-        model: Option<String>,
-        /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
-        #[arg(long, default_value = "test-arena-runs")]
-        out: PathBuf,
-        /// Path to the built sidecar entry point. By default `driver/dist/index.js`
-        /// is looked up from the working directory and from this executable's folder
-        /// (or set TESTARENA_DRIVER).
-        #[arg(long)]
-        driver: Option<PathBuf>,
-        /// Node executable to run the sidecar with.
-        #[arg(long, default_value = "node")]
-        node: String,
-    },
+    Run(RunArgs),
     /// Turn a passing run into a Playwright test (`*.spec.ts`).
     ///
     /// Uses the element locators recorded during the run. Secrets become
@@ -76,6 +54,18 @@ enum Command {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
+    /// List past runs, newest first.
+    History {
+        /// Only runs of the plan with this name.
+        #[arg(long)]
+        plan: Option<String>,
+        /// The runs folder whose history to show.
+        #[arg(long, default_value = "test-arena-runs")]
+        out: PathBuf,
+        /// How many runs to list.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
     /// Manage secrets (test-account passwords and the like) in the OS keychain.
     ///
     /// Plans list secret names; the agent types `{{NAME}}` and the value is
@@ -87,6 +77,37 @@ enum Command {
     },
     /// Check that the tools Test-Arena needs are installed.
     Doctor,
+}
+
+#[derive(clap::Args)]
+struct RunArgs {
+    plan: PathBuf,
+    /// Show the browser windows.
+    #[arg(long)]
+    headed: bool,
+    /// Override the plan's viewport: desktop, tablet, phone or WIDTHxHEIGHT.
+    #[arg(long, value_parser = Viewport::parse)]
+    viewport: Option<Viewport>,
+    /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
+    #[arg(long)]
+    model: Option<String>,
+    /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
+    #[arg(long, default_value = "test-arena-runs")]
+    out: PathBuf,
+    /// Path to the built sidecar entry point. By default `driver/dist/index.js`
+    /// is looked up from the working directory and from this executable's folder
+    /// (or set TESTARENA_DRIVER).
+    #[arg(long)]
+    driver: Option<PathBuf>,
+    /// Node executable to run the sidecar with.
+    #[arg(long, default_value = "node")]
+    node: String,
+    /// Record a video of each browser (`<engine>/video.webm`), whatever the plan says.
+    #[arg(long)]
+    video: bool,
+    /// Record a Playwright trace of each browser (`<engine>/trace.zip`), whatever the plan says.
+    #[arg(long)]
+    trace: bool,
 }
 
 #[derive(Subcommand)]
@@ -118,27 +139,9 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
-        Command::Run {
-            plan,
-            headed,
-            viewport,
-            model,
-            out,
-            driver,
-            node,
-        } => {
-            run(
-                &plan,
-                headed,
-                viewport,
-                model.as_deref(),
-                &out,
-                driver,
-                &node,
-            )
-            .await
-        }
+        Command::Run(args) => run(args).await,
         Command::Export { run, browser, out } => export(&run, browser, out),
+        Command::History { plan, out, limit } => list_history(plan.as_deref(), &out, limit),
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -190,6 +193,29 @@ fn export(
     Ok(())
 }
 
+fn list_history(plan: Option<&str>, out: &Path, limit: u32) -> Result<()> {
+    let db = out.join(history::DB_FILE);
+    if !db.is_file() {
+        println!("no runs recorded in {} yet", out.display());
+        return Ok(());
+    }
+    let rows = history::History::open(&db)?.list(plan, limit)?;
+    if rows.is_empty() {
+        println!("no matching runs");
+    }
+    for r in rows {
+        let cost = r.cost_usd.map(|c| format!("  ${c:.2}")).unwrap_or_default();
+        println!(
+            "{}  {:<4}  {}{cost}  {}",
+            r.started_at,
+            if r.passed { "PASS" } else { "FAIL" },
+            r.plan,
+            Path::new(&r.run_dir).join("report.html").display()
+        );
+    }
+    Ok(())
+}
+
 fn secret(command: SecretCommand) -> Result<()> {
     use testarena_core::keychain::{check_name, Keychain, Store};
     let store = Keychain;
@@ -224,15 +250,20 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn run(
-    plan_path: &Path,
-    headed: bool,
-    viewport: Option<Viewport>,
-    model_override: Option<&str>,
-    out: &Path,
-    script: Option<PathBuf>,
-    node: &str,
-) -> Result<()> {
+async fn run(args: RunArgs) -> Result<()> {
+    let RunArgs {
+        plan: plan_path,
+        headed,
+        viewport,
+        model: model_override,
+        out,
+        driver: script,
+        node,
+        video,
+        trace,
+    } = args;
+    let (plan_path, out, node) = (plan_path.as_path(), out.as_path(), node.as_str());
+    let model_override = model_override.as_deref();
     let plan = Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
@@ -260,7 +291,12 @@ async fn run(
         headless: !headed,
         viewport,
         artifacts: Some(run_dir.clone()),
+        video,
+        trace,
     };
+    if (trace || plan.evidence.trace) && !plan.secrets.is_empty() {
+        eprintln!("warning: the trace records what was typed, so it will contain this plan's secret values; keep it private");
+    }
 
     let engines: Vec<String> = plan.browsers.iter().map(|e| e.to_string()).collect();
     println!(
@@ -271,6 +307,9 @@ async fn run(
         engines.join(", "),
         viewport.unwrap_or(plan.viewport)
     );
+    if let Some(line) = estimate_line(&plan, plan.price_for(model_name)) {
+        println!("{line}");
+    }
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
         driver,
@@ -282,7 +321,7 @@ async fn run(
     .await;
     print!("{}", summary(&plan, &results));
 
-    let report = RunReport::new(
+    let mut report = RunReport::new(
         &plan,
         model_name,
         rundir::iso8601(started),
@@ -299,6 +338,24 @@ async fn run(
             );
         }
     }
+    if let Err(e) = history::compare_and_record(&out.join(history::DB_FILE), &mut report, &run_dir)
+    {
+        eprintln!("warning: {e}; this run is not in the history");
+    }
+    if let Some(changes) = &report.changes {
+        let lines = history::describe(changes);
+        if lines.is_empty() {
+            println!(
+                "No changes since the last run ({}).",
+                changes.previous_started_at
+            );
+        } else {
+            println!("\nSince the last run ({}):", changes.previous_started_at);
+            for line in lines {
+                println!("  {line}");
+            }
+        }
+    }
     match report.write(&run_dir) {
         Ok(()) => println!("\nReport: {}", run_dir.join("report.html").display()),
         Err(e) => eprintln!("\ncould not write the report to {}: {e}", run_dir.display()),
@@ -311,6 +368,25 @@ async fn run(
     }
     println!("all goals passed in {} browser(s)", results.len());
     Ok(())
+}
+
+/// What the run may cost, said before it starts; `None` for free models.
+fn estimate_line(plan: &Plan, price: Option<testarena_ai::Price>) -> Option<String> {
+    let calls = plan.max_model_calls();
+    let cap = plan
+        .budget
+        .max_cost_usd
+        .map(|max| format!("; it stops at ${max:.2}"))
+        .unwrap_or_else(|| "; set budget.max_cost_usd for a hard limit".into());
+    match price.map(|p| plan.estimated_max_cost(p)) {
+        Some(e) if e > 0.0 => Some(format!(
+            "Up to {calls} model calls, about ${e:.2} if every step is used{cap}"
+        )),
+        Some(_) => None,
+        None => Some(format!(
+            "Up to {calls} model calls; cost unknown for this model{cap}"
+        )),
+    }
 }
 
 fn verdict_label(v: testarena_ai::Verdict) -> &'static str {
@@ -445,6 +521,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Chromium,
                 viewport: Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult {
@@ -462,6 +540,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Firefox,
                 viewport: Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult::not_run("Log in", Verdict::Pass, "ok"),
                     GoalResult::not_run("Check out", Verdict::Fail, "button does nothing"),
@@ -489,6 +569,8 @@ mod tests {
         let results = vec![BrowserResult {
             engine: Engine::Chromium,
             viewport: Viewport::DESKTOP,
+            video: None,
+            trace: None,
             goals: vec![],
             error: Some("could not launch chromium".into()),
         }];
@@ -498,5 +580,27 @@ mod tests {
             s.contains("chromium error: could not launch chromium"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn estimate_lines() {
+        let mut plan = Plan::from_yaml(
+            "name: t\nbase_url: http://x/\nbudget: { max_steps: 10 }\ngoals: [g]\n",
+        )
+        .unwrap();
+        let price = testarena_ai::Price {
+            input_per_mtok: 2.0,
+            output_per_mtok: 10.0,
+        };
+        assert_eq!(
+            estimate_line(&plan, Some(price)).unwrap(),
+            "Up to 10 model calls, about $0.40 if every step is used; set budget.max_cost_usd for a hard limit"
+        );
+        plan.budget.max_cost_usd = Some(0.25);
+        assert!(estimate_line(&plan, Some(price))
+            .unwrap()
+            .ends_with("; it stops at $0.25"));
+        assert_eq!(estimate_line(&plan, Some(testarena_ai::Price::FREE)), None);
+        assert!(estimate_line(&plan, None).unwrap().contains("cost unknown"));
     }
 }

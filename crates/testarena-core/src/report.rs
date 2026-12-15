@@ -36,6 +36,9 @@ pub struct RunReport {
     /// Estimated cost in US dollars; `None` when the model has no known price.
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    /// Differences from the previous run of the same plan, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::history::Changes>,
 }
 
 /// "12 calls · 34,567 in / 890 out tokens · ≈ $0.08".
@@ -100,6 +103,7 @@ impl RunReport {
             browsers,
             usage: Usage::default(),
             cost_usd: None,
+            changes: None,
         }
     }
 
@@ -165,6 +169,7 @@ impl RunReport {
             viewport = esc(&self.viewport_label()),
         );
 
+        self.changes_section(&mut h);
         self.summary_table(&mut h);
         self.findings_list(&mut h);
         self.accessibility_list(&mut h);
@@ -205,6 +210,24 @@ impl RunReport {
             let _ = write!(h, "<td>{}</td>", b.steps());
         }
         h.push_str("</tr>\n</tbody>\n</table>\n</section>\n");
+    }
+
+    fn changes_section(&self, h: &mut String) {
+        let Some(c) = &self.changes else { return };
+        let _ = write!(
+            h,
+            "<section>\n<h2>Since the last run</h2>\n<p class=\"muted\">Compared with the run of {}.</p>\n",
+            esc(&c.previous_started_at)
+        );
+        if c.is_empty() {
+            h.push_str("<p>No changes in verdicts or findings.</p>\n</section>\n");
+            return;
+        }
+        h.push_str("<ul class=\"findings\">\n");
+        for line in crate::history::describe(c) {
+            let _ = writeln!(h, "<li>{}</li>", esc(&line));
+        }
+        h.push_str("</ul>\n</section>\n");
     }
 
     /// Accessibility problems, each listed once with the browsers that saw it.
@@ -298,6 +321,22 @@ fn browser_section(h: &mut String, b: &BrowserResult, run_dir: &Path) {
     );
     if let Some(e) = &b.error {
         let _ = writeln!(h, "<p class=\"error-text\">Error: {}</p>", esc(e));
+    }
+    // Links, not embeds: the page's CSP allows no media, and traces open in
+    // Playwright's trace viewer.
+    let mut files = Vec::new();
+    if let Some(v) = &b.video {
+        files.push(format!("<a href=\"{}\">Video</a>", esc(v)));
+    }
+    if let Some(t) = &b.trace {
+        files.push(format!(
+            "<a href=\"{}\">Trace</a> (open with <code>npx playwright show-trace {}</code>)",
+            esc(t),
+            esc(t)
+        ));
+    }
+    if !files.is_empty() {
+        let _ = writeln!(h, "<p class=\"muted\">{}</p>", files.join(" · "));
     }
     for (i, g) in b.goals.iter().enumerate() {
         goal_section(h, b, i, g, run_dir);
@@ -509,6 +548,8 @@ mod tests {
         let a11y = |engine| BrowserResult {
             engine,
             viewport: testarena_driver::Viewport::DESKTOP,
+            video: None,
+            trace: None,
             goals: vec![GoalResult {
                 goal: "g".into(),
                 verdict: Verdict::Pass,
@@ -536,6 +577,22 @@ mod tests {
         assert!(html.contains("<strong>chromium, firefox</strong>"));
         assert_eq!(html.matches("Images need alt &lt;text&gt;").count(), 1);
         assert!(!html.contains("<h2>Findings</h2>"));
+    }
+
+    #[test]
+    fn shows_changes_since_the_last_run() {
+        let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [g]\n").unwrap();
+        let mut r = RunReport::new(&plan, "m", "t".into(), 1.0, vec![]);
+        assert!(!r
+            .to_html(Path::new("/nonexistent"))
+            .contains("Since the last run"));
+        r.changes = Some(crate::history::Changes {
+            previous_started_at: "2026-01-01T00:00:00Z".into(),
+            ..Default::default()
+        });
+        let html = r.to_html(Path::new("/nonexistent"));
+        assert!(html.contains("<h2>Since the last run</h2>"));
+        assert!(html.contains("No changes in verdicts or findings."));
     }
 
     #[test]
@@ -607,6 +664,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Chromium,
                 viewport: testarena_driver::Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![
                     GoalResult {
                         steps: vec![step(
@@ -635,6 +694,8 @@ mod tests {
             BrowserResult {
                 engine: Engine::Firefox,
                 viewport: testarena_driver::Viewport::DESKTOP,
+                video: None,
+                trace: None,
                 goals: vec![],
                 error: Some("could not launch firefox".into()),
             },

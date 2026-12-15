@@ -197,3 +197,33 @@ for (const engine of engines) {
     }
   });
 }
+
+for (const engine of engines) {
+  test(`${engine}: records a video and a trace when asked`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ta-video-"));
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", { engine, headless: true, recordVideo: dir, trace: true });
+      await call("page.goto", { sessionId, url: "data:text/html," + encodeURIComponent(PAGE) });
+      await call("page.observe", { sessionId });
+      const out = await call("session.close", { sessionId, tracePath: join(dir, "trace.zip") });
+      assert.equal(out.trace, join(dir, "trace.zip"));
+      assert.equal(out.video, join(dir, "video.webm"));
+      assert.ok(readFileSync(out.trace).length > 1000);
+      assert.ok(readFileSync(out.video).length > 0);
+    } finally {
+      stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test(`${engine}: closing without recording returns no paths`, async () => {
+    const { call, stop } = startSidecar();
+    try {
+      const { sessionId } = await call("browser.launch", { engine, headless: true });
+      assert.deepEqual(await call("session.close", { sessionId }), { trace: null, video: null });
+    } finally {
+      stop();
+    }
+  });
+}

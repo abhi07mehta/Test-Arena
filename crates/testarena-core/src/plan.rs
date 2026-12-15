@@ -25,6 +25,10 @@ pub struct Plan {
     /// Automatic checks run on every page the agent visits.
     #[serde(default)]
     pub checks: Checks,
+    /// Extra evidence to record per browser. Both are off by default: they
+    /// are large and can contain whatever the pages showed, secrets included.
+    #[serde(default)]
+    pub evidence: Evidence,
     /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
     /// separate login domain. Navigation anywhere else is blocked.
     #[serde(default)]
@@ -66,6 +70,17 @@ pub struct Budget {
     /// price or when list prices change.
     #[serde(default)]
     pub price: Option<Price>,
+}
+
+/// Recordings kept in each browser's run folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    /// `video.webm` of the whole session.
+    #[serde(default)]
+    pub video: bool,
+    /// Playwright `trace.zip` (open with `npx playwright show-trace`).
+    #[serde(default)]
+    pub trace: bool,
 }
 
 /// Automatic checks; all on by default.
@@ -261,6 +276,27 @@ impl Plan {
         Ok(())
     }
 
+    /// Model calls the plan may make at most: one per step, per browser.
+    pub fn max_model_calls(&self) -> u64 {
+        u64::from(self.budget.max_steps) * self.browsers.len() as u64
+    }
+
+    /// A rough estimate of the run's model cost before it starts, if every
+    /// step is used and each sees a full-size page (about 10,000 prompt
+    /// tokens) and gets about 2,000 tokens back, thinking included. Busy
+    /// pages and long thinking can cost more; `budget.max_cost_usd` is the
+    /// hard limit.
+    pub fn estimated_max_cost(&self, price: Price) -> f64 {
+        const INPUT_PER_CALL: u64 = 10_000;
+        const OUTPUT_PER_CALL: u64 = 2_000;
+        let calls = self.max_model_calls();
+        price.cost(Usage {
+            calls,
+            input_tokens: calls * INPUT_PER_CALL,
+            output_tokens: calls * OUTPUT_PER_CALL,
+        })
+    }
+
     /// Price of `model` (`provider/model`): the plan's `budget.price`, else
     /// the built-in list price, else `None`.
     pub fn price_for(&self, model: &str) -> Option<Price> {
@@ -290,6 +326,30 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimates_worst_case_cost() {
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nbrowsers: [chromium, firefox]\nbudget: { max_steps: 10 }\ngoals: [x]\n",
+        )
+        .unwrap();
+        assert_eq!(plan.max_model_calls(), 20);
+        // 20 calls x (10k in at $2/M + 2k out at $10/M) = 20 x $0.04 = $0.80
+        let price = Price {
+            input_per_mtok: 2.0,
+            output_per_mtok: 10.0,
+        };
+        assert!((plan.estimated_max_cost(price) - 0.80).abs() < 1e-9);
+    }
+
+    #[test]
+    fn evidence_defaults_off() {
+        let base = "name: t\nbase_url: http://localhost/\ngoals: [x]\n";
+        assert_eq!(Plan::from_yaml(base).unwrap().evidence, Evidence::default());
+        let on = format!("{base}evidence: {{ video: true, trace: true }}\n");
+        let e = Plan::from_yaml(&on).unwrap().evidence;
+        assert!(e.video && e.trace);
+    }
 
     #[test]
     fn accessibility_checks_default_on() {

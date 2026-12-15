@@ -95,12 +95,12 @@ Rust and the Playwright sidecar talk JSON-RPC 2.0 over the sidecar's stdin/stdou
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport` (`{width, height, mobile}`; `mobile` adds touch and, except in Firefox, mobile meta-viewport handling), `allowedOrigins` (empty = unrestricted) | `sessionId` |
+| `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport` (`{width, height, mobile}`; `mobile` adds touch and, except in Firefox, mobile meta-viewport handling), `allowedOrigins` (empty = unrestricted), optional `recordVideo` (folder) and `trace` (bool) | `sessionId` |
 | `page.goto` | `sessionId`, `url` | `status`, `finalUrl` |
 | `page.observe` | `sessionId`, `screenshot` (bool), `screenshotPath` (PNG to write), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
 | `page.act` | `sessionId`, `action`: `{type, ...}` with type click / fill (`element`, `value`) / press (`key`) / navigate (`url`) / scroll (`dy`) / wait (`ms`) | `ok`, `error`, `locator`: for click and fill, Playwright code that finds the same element without refs (a role locator checked to match exactly that element, or `page.locator(selector)` for selectors), else null |
 | `page.evaluate` | `sessionId`, `script`: an allow-listed name, today only `axe` (axe-core WCAG 2.1 A/AA scan); anything else is refused | for `axe`: `violations`: `[{id, impact, help, helpUrl, nodes, targets}]` (`nodes` counts elements, `targets` lists up to 3 selectors) |
-| `session.close` | `sessionId` | trace and video paths |
+| `session.close` | `sessionId`, optional `tracePath` (where to save a trace started at launch) | `trace`, `video` (`<recordVideo>/video.webm`): paths or null |
 
 Page events (`console` errors, `pageerror`, `requestfailed`, `http` for 4xx/5xx responses, `blocked`) are buffered by the sidecar and returned with the next `page.observe`; the core records them against that step.
 
@@ -113,7 +113,7 @@ Element refs (`e42`, or `f1e3` inside an iframe) come from the latest `page.obse
 
 ## Data model and storage
 
-Plans live as YAML in the user's project; run results live in a local SQLite database plus an artifact folder per run under the OS app-data directory.
+Plans live as YAML in the user's project; run results live in a folder per run plus a SQLite history database, both under the project's runs folder (`test-arena-runs/` by default), so results stay with the project.
 
 **Plan file (`tests/checkout.yaml`)**
 
@@ -131,16 +131,9 @@ goals:
   - Confirm an order number is shown
 ```
 
-**SQLite tables**
+**SQLite history (`test-arena-runs/history.db`)**
 
-| Table | Key columns | Holds |
-| --- | --- | --- |
-| `plans` | `id`, `path`, `hash` | Known plan files and their content hash |
-| `runs` | `id`, `plan_id`, `started_at`, `status`, `cost_usd` | One execution of a plan |
-| `browser_runs` | `id`, `run_id`, `engine`, `verdict` | One browser within a run |
-| `steps` | `id`, `browser_run_id`, `index`, `action`, `outcome`, `screenshot_path` | Each observe-act-verify cycle |
-| `findings` | `id`, `browser_run_id`, `step_id`, `kind`, `severity`, `summary` | Bugs, console errors, a11y issues, cross-browser diffs |
-| `events` | `id`, `browser_run_id`, `step_id`, `type`, `payload` | Console, network and page errors |
+One table, `runs` (`id`, `plan`, `base_url`, `started_at`, `passed`, `model`, `cost_usd`, `run_dir`, `report_json`), with the schema version in `PRAGMA user_version`. Each finished run stores its whole `RunReport` as JSON, so queries stay simple and reports from older versions still load. Before a run's report is written it is compared with the latest run of the same plan and site: goal verdicts that changed (matched by goal text), new findings and findings that went away are stored as `changes` in the report and shown at the top of `report.html` and in the CLI output. Splitting results into per-step tables can wait until a query needs it.
 
 Artifacts: each run folder (`test-arena-runs/<UTC timestamp>/` from the CLI) holds `report.json` (versioned `RunReport`), a self-contained `report.html` (no scripts, CSP `default-src 'none'`, all page and model text escaped, screenshots embedded as data URIs) and one `<engine>/` folder per browser with step screenshots (`gNN-sNN.png`), later also `video.webm` and `trace.zip`.
 
@@ -148,8 +141,8 @@ Artifacts: each run folder (`test-arena-runs/<UTC timestamp>/` from the CLI) hol
 
 The model never sees secret values, and nothing leaves the machine except calls to the user's chosen model provider.
 
-- **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
-- **API keys.** Model provider keys can also live in the keychain (`test-arena secret set ANTHROPIC_API_KEY`); environment variables win. They never go in plan files or the SQLite database.
+- **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). Videos and traces are the exception: they record the page as it was, typed values included, so they are off unless asked for and the CLI warns when a plan with secrets records a trace. `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
+- **API keys.** Model provider keys can also live in the keychain (`test-arena secret set ANTHROPIC_API_KEY`); environment variables win. They never go in plan files or the run history.
 - **Scope guard.** Each plan has an allow-list of origins: the `base_url` origin plus `allowed_origins`. The core refuses `navigate` actions outside it, and the sidecar (given `allowedOrigins` at launch) answers any other main-frame navigation outside it with HTTP 204 so the browser stays put; both are recorded as `blocked_navigation` findings. Subresources from other origins still load.
 - **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block; the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.
 - **Sidecar sandbox.** `page.evaluate` only runs bundled, allow-listed scripts (axe-core, web-vitals); the model cannot send arbitrary JavaScript.
@@ -168,7 +161,7 @@ Rust carries the app and the engine; TypeScript is limited to the UI and the thi
 | CLI | `clap` | Standard Rust CLI parsing |
 | Serialization | `serde`, `serde_json`, `serde_yaml` | Plans, RPC messages, reports |
 | HTTP to models | `reqwest` | Anthropic, OpenAI-compatible and Ollama APIs |
-| Storage | SQLite via `sqlx` | Local, zero-setup run history |
+| Storage | SQLite via `rusqlite` (bundled) | Local, zero-setup run history; no system library or async driver needed |
 | Secrets | `keyring` | OS keychain on Windows, macOS, Linux |
 | Logging | `tracing` | Structured logs per run and step |
 | Errors | `thiserror` (libs), `anyhow` (bins) | Typed errors in the core, simple ones at the edges |

@@ -13,6 +13,9 @@ export interface Plan {
   allowed_origins: string[];
   secrets: string[];
   goals: string[];
+  max_model_calls: number;
+  /** Rough estimate in US dollars if every step is used; null when the model has no known price. */
+  estimated_max_cost_usd: number | null;
 }
 
 export interface Finding {
@@ -33,6 +36,8 @@ export interface GoalResult {
 export interface BrowserResult {
   engine: Engine;
   viewport: { width: number; height: number; mobile: boolean };
+  video?: string;
+  trace?: string;
   goals: GoalResult[];
   error: string | null;
 }
@@ -50,6 +55,13 @@ export interface RunReport {
   usage: { calls: number; input_tokens: number; output_tokens: number };
   /** Estimated US dollars; null when the model has no known price. */
   cost_usd: number | null;
+  /** Differences from the previous run of the same plan. */
+  changes?: {
+    previous_started_at: string;
+    verdicts: { engine: Engine; goal: string; before: Verdict | null; after: Verdict }[];
+    new_findings: { engine: Engine; message: string }[];
+    gone_findings: { engine: Engine; message: string }[];
+  };
 }
 
 export interface RunOutcome {

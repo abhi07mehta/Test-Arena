@@ -55,6 +55,21 @@ pub struct LaunchOptions {
     /// Empty means no restriction.
     #[serde(default)]
     pub allowed_origins: Vec<String>,
+    /// Folder to record a video of the session into (as `video.webm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_video: Option<std::path::PathBuf>,
+    /// Record a Playwright trace, saved when the session closes.
+    #[serde(default)]
+    pub trace: bool,
+}
+
+/// Files a session left behind when it closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionArtifacts {
+    #[serde(default)]
+    pub video: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub trace: Option<std::path::PathBuf>,
 }
 
 /// Page size in CSS pixels. `mobile` turns on touch events and, where the
@@ -239,7 +254,13 @@ pub trait BrowserDriver: Send + Sync {
     ) -> Result<Observation, DriverError>;
     async fn act(&self, session: &SessionId, action: &Action)
         -> Result<ActionOutcome, DriverError>;
-    async fn close(&self, session: &SessionId) -> Result<(), DriverError>;
+    /// Close the session. With `trace_path`, save the trace started at
+    /// launch there.
+    async fn close(
+        &self,
+        session: &SessionId,
+        trace_path: Option<&std::path::Path>,
+    ) -> Result<SessionArtifacts, DriverError>;
     /// Run the bundled axe-core audit (WCAG 2.1 A/AA) on the current page.
     async fn audit_accessibility(
         &self,

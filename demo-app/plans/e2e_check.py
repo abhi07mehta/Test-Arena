@@ -55,6 +55,7 @@ for browser in report["browsers"]:
 
 engines = [b["engine"] for b in report["browsers"]]
 expect(engines == planned, f"browsers {engines}, plan has {planned}")
+expect((run.parent / "history.db").is_file(), "run history database missing next to the run folders")
 expect(not report["passed"], "run should not pass")
 expect("<script" not in html, "report.html contains a script")
 if secret:

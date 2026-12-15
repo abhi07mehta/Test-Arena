@@ -47,7 +47,7 @@ jobs:
           # The demo shop is full of bugs, so the run must report failures (exit 1).
           test "$code" -eq 1 || { echo "expected exit code 1, got $code"; exit 1; }
       - name: Check the report
-        run: python3 demo-app/plans/e2e_check.py "$(ls -d e2e-runs/* | tail -1)" correct-horse
+        run: python3 demo-app/plans/e2e_check.py "$(ls -d e2e-runs/*/ | tail -1)" correct-horse
       - uses: actions/upload-artifact@v4
         if: always()
         with:

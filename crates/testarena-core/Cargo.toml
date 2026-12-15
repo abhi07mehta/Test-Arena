@@ -19,6 +19,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+rusqlite.workspace = true
 
 # The OS keychain backend for `keychain::Keychain`.
 keyring = { workspace = true, optional = true }

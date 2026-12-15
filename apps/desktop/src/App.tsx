@@ -132,6 +132,10 @@ function PlanCard({ plan, path }: { plan: Plan; path: string }) {
           <dt>Step budget</dt>
           <dd>{plan.budget.max_steps}</dd>
         </div>
+        <div>
+          <dt>Model cost</dt>
+          <dd>{planCostLabel(plan)}</dd>
+        </div>
       </dl>
       <h2>{plan.mode === "explore" ? "Focus areas" : "Goals"}</h2>
       <ol className="goals">
@@ -180,6 +184,7 @@ function Results({ outcome }: { outcome: RunOutcome }) {
         >
           {report.usage.calls} model call(s){costLabel(report.cost_usd)}
         </span>
+        {report.changes && <span className="muted">{changesLabel(report.changes)}</span>}
         <button type="button" onClick={() => invoke("open_report", { path: report_path })}>
           Open full report
         </button>
@@ -257,4 +262,19 @@ function costLabel(cost: number | null): string {
   if (cost === null) return "";
   if (cost > 0 && cost < 0.01) return " · < $0.01";
   return ` · ≈ $${cost.toFixed(2)}`;
+}
+
+/** "2 changes since the last run", or "no changes since the last run". */
+function changesLabel(c: NonNullable<RunOutcome["report"]["changes"]>): string {
+  const n = c.verdicts.length + c.new_findings.length + c.gone_findings.length;
+  return n === 0 ? "no changes since the last run" : `${n} change(s) since the last run`;
+}
+
+/** "about $0.80 if every step is used (stops at $0.50)", "free (…)" or "unknown". */
+function planCostLabel(plan: Plan): string {
+  const cap = plan.budget.max_cost_usd;
+  const stop = cap === null ? "" : ` (stops at $${cap.toFixed(2)})`;
+  if (plan.estimated_max_cost_usd === null) return `unknown${stop}`;
+  if (plan.estimated_max_cost_usd === 0) return "free (local or scripted model)";
+  return `about $${plan.estimated_max_cost_usd.toFixed(2)} if every step is used${stop}`;
 }
