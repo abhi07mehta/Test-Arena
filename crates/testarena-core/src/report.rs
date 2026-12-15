@@ -6,7 +6,7 @@
 //! because both are untrusted. Screenshots are embedded as data URIs, so the
 //! file can be attached to a bug report or opened anywhere on its own.
 
-use crate::agent::{GoalResult, StepRecord};
+use crate::agent::{FindingKind, GoalResult, StepRecord};
 use crate::plan::Plan;
 use crate::run::BrowserResult;
 use serde::Serialize;
@@ -159,6 +159,7 @@ impl RunReport {
 
         self.summary_table(&mut h);
         self.findings_list(&mut h);
+        self.accessibility_list(&mut h);
         for browser in &self.browsers {
             browser_section(&mut h, browser, run_dir);
         }
@@ -198,6 +199,47 @@ impl RunReport {
         h.push_str("</tr>\n</tbody>\n</table>\n</section>\n");
     }
 
+    /// Accessibility problems, each listed once with the browsers that saw it.
+    fn accessibility_list(&self, h: &mut String) {
+        let mut rows: Vec<(String, Option<Severity>, Vec<String>)> = Vec::new();
+        for b in &self.browsers {
+            for f in b
+                .goals
+                .iter()
+                .flat_map(|g| &g.findings)
+                .filter(|f| f.kind == FindingKind::Accessibility)
+            {
+                let engine = b.engine.to_string();
+                match rows.iter_mut().find(|r| r.0 == f.message) {
+                    Some(r) if !r.2.contains(&engine) => r.2.push(engine),
+                    Some(_) => {}
+                    None => rows.push((f.message.clone(), f.severity, vec![engine])),
+                }
+            }
+        }
+        if rows.is_empty() {
+            return;
+        }
+        // Most severe first, then in the order found.
+        rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+        let _ = write!(
+            h,
+            "<section>\n<h2>Accessibility</h2>\n<p class=\"muted\">axe-core, WCAG 2.1 A and AA. Automated checks find some problems, not all.</p>\n<ul class=\"findings\">\n"
+        );
+        for (message, severity, engines) in rows {
+            let severity = severity
+                .map(|s| format!(" <span class=\"sev\">{}</span>", severity_label(s)))
+                .unwrap_or_default();
+            let _ = writeln!(
+                h,
+                "<li><strong>{}</strong>{severity} {}</li>",
+                engines.join(", "),
+                esc(&message)
+            );
+        }
+        h.push_str("</ul>\n</section>\n");
+    }
+
     fn findings_list(&self, h: &mut String) {
         let mut items = String::new();
         for b in &self.browsers {
@@ -210,7 +252,11 @@ impl RunReport {
                 );
             }
             for (i, g) in b.goals.iter().enumerate() {
-                for f in &g.findings {
+                for f in g
+                    .findings
+                    .iter()
+                    .filter(|f| f.kind != FindingKind::Accessibility)
+                {
                     let severity = f
                         .severity
                         .map(|s| format!(" <span class=\"sev\">{}</span>", severity_label(s)))
@@ -440,6 +486,7 @@ a { color:inherit; } .grid a { text-decoration:none; } .grid a:focus-visible, su
 ol.steps { padding-left:24px; } .step { margin:12px 0; } .step p { margin:0; }
 .step.failed .what { color:var(--fail); } .where { color:var(--muted); font-size:13px; } .url { overflow-wrap:anywhere; }
 .error-text { color:var(--fail); }
+.muted { color:var(--muted); }
 .events { margin:4px 0; padding-left:18px; font-size:13px; } .kind { font-family:ui-monospace,Menlo,Consolas,monospace; color:var(--muted); }
 .shot img { display:block; max-width:100%; margin-top:8px; border:1px solid var(--line); border-radius:4px; }
 footer { color:var(--muted); font-size:13px; padding:32px 24px; }
@@ -448,6 +495,40 @@ footer { color:var(--muted); font-size:13px; padding:32px 24px; }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_problems_get_their_own_section() {
+        let a11y = |engine| BrowserResult {
+            engine,
+            viewport: testarena_driver::Viewport::DESKTOP,
+            goals: vec![GoalResult {
+                goal: "g".into(),
+                verdict: Verdict::Pass,
+                reason: "ok".into(),
+                steps: vec![],
+                findings: vec![crate::Finding {
+                    kind: FindingKind::Accessibility,
+                    step: 0,
+                    message: "Images need alt <text> (image-alt): 1 element(s) on /".into(),
+                    severity: Some(Severity::High),
+                }],
+            }],
+            error: None,
+        };
+        let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [g]\n").unwrap();
+        let r = RunReport::new(
+            &plan,
+            "m",
+            "t".into(),
+            1.0,
+            vec![a11y(Engine::Chromium), a11y(Engine::Firefox)],
+        );
+        let html = r.to_html(Path::new("/nonexistent"));
+        assert!(html.contains("<h2>Accessibility</h2>"));
+        assert!(html.contains("<strong>chromium, firefox</strong>"));
+        assert_eq!(html.matches("Images need alt &lt;text&gt;").count(), 1);
+        assert!(!html.contains("<h2>Findings</h2>"));
+    }
 
     #[test]
     fn usage_lines() {

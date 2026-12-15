@@ -12,7 +12,7 @@ pub mod scope;
 pub mod secrets;
 
 pub use agent::{run_goal, Finding, FindingKind, GoalEnv, GoalResult, StepRecord};
-pub use plan::{Budget, CostLimit, Mode, Plan, PlanError};
+pub use plan::{Budget, Checks, CostLimit, Mode, Plan, PlanError};
 pub use report::{usage_line, RunReport};
 pub use run::{run_browser, run_plan, BrowserResult, RunOptions};
 pub use scope::Scope;

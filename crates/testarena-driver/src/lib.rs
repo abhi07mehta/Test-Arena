@@ -189,6 +189,25 @@ pub fn default_sidecar_roots() -> Vec<std::path::PathBuf> {
     roots
 }
 
+/// One accessibility rule broken on a page (from axe-core).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct A11yViolation {
+    /// axe rule id, e.g. `image-alt`.
+    pub id: String,
+    /// `minor`, `moderate`, `serious` or `critical`.
+    #[serde(default)]
+    pub impact: Option<String>,
+    pub help: String,
+    #[serde(default)]
+    pub help_url: String,
+    /// Elements that break the rule.
+    pub nodes: u32,
+    /// Selectors of the first few of them.
+    #[serde(default)]
+    pub targets: Vec<String>,
+}
+
 /// Something that can drive a real browser.
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
@@ -203,6 +222,13 @@ pub trait BrowserDriver: Send + Sync {
     async fn act(&self, session: &SessionId, action: &Action)
         -> Result<ActionOutcome, DriverError>;
     async fn close(&self, session: &SessionId) -> Result<(), DriverError>;
+    /// Run the bundled axe-core audit (WCAG 2.1 A/AA) on the current page.
+    async fn audit_accessibility(
+        &self,
+        _session: &SessionId,
+    ) -> Result<Vec<A11yViolation>, DriverError> {
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(test)]

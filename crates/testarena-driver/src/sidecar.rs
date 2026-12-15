@@ -1,7 +1,8 @@
 //! JSON-RPC client for the Playwright sidecar process.
 
 use crate::{
-    Action, ActionOutcome, BrowserDriver, DriverError, LaunchOptions, Observation, SessionId,
+    A11yViolation, Action, ActionOutcome, BrowserDriver, DriverError, LaunchOptions, Observation,
+    SessionId,
 };
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -188,6 +189,23 @@ impl BrowserDriver for SidecarDriver {
             .call("session.close", json!({ "sessionId": session.0 }))
             .await?;
         Ok(())
+    }
+
+    async fn audit_accessibility(
+        &self,
+        session: &SessionId,
+    ) -> Result<Vec<A11yViolation>, DriverError> {
+        #[derive(serde::Deserialize)]
+        struct Audit {
+            violations: Vec<A11yViolation>,
+        }
+        let audit: Audit = self
+            .call(
+                "page.evaluate",
+                json!({ "sessionId": session.0, "script": "axe" }),
+            )
+            .await?;
+        Ok(audit.violations)
     }
 }
 

@@ -309,7 +309,20 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
         if let Some(e) = &r.error {
             let _ = writeln!(details, "  {} error: {e}", r.engine);
         }
-        for f in r.goals.iter().flat_map(|g| &g.findings) {
+        let (a11y, findings): (Vec<_>, Vec<_>) = r
+            .goals
+            .iter()
+            .flat_map(|g| &g.findings)
+            .partition(|f| f.kind == testarena_core::FindingKind::Accessibility);
+        if !a11y.is_empty() {
+            let _ = writeln!(
+                details,
+                "  {} accessibility: {} problem(s), listed in the report",
+                r.engine,
+                a11y.len()
+            );
+        }
+        for f in findings {
             let severity = f
                 .severity
                 .map(|s| format!(" ({s:?})").to_lowercase())

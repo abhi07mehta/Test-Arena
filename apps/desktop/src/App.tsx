@@ -15,6 +15,7 @@ const FINDING_LABEL: Record<Finding["kind"], string> = {
   page_error: "Page error",
   http_error: "Server error",
   blocked_navigation: "Blocked navigation",
+  accessibility: "Accessibility",
 };
 
 export function App() {
@@ -158,9 +159,12 @@ function Elapsed({ since, browsers }: { since: number; browsers: string[] }) {
 
 function Results({ outcome }: { outcome: RunOutcome }) {
   const { report, report_path } = outcome;
-  const findings = report.browsers.flatMap((b) =>
+  const all = report.browsers.flatMap((b) =>
     b.goals.flatMap((g, i) => g.findings.map((f) => ({ engine: b.engine, goal: i + 1, f }))),
   );
+  // Accessibility problems can be many; the full report lists them.
+  const a11y = all.filter(({ f }) => f.kind === "accessibility").length;
+  const findings = all.filter(({ f }) => f.kind !== "accessibility");
   const errors = report.browsers.filter((b) => b.error);
   return (
     <section className="card" aria-labelledby="results">
@@ -220,7 +224,7 @@ function Results({ outcome }: { outcome: RunOutcome }) {
           ))}
         </tbody>
       </table>
-      {(findings.length > 0 || errors.length > 0) && (
+      {(findings.length > 0 || errors.length > 0 || a11y > 0) && (
         <>
           <h3>Findings</h3>
           <ul className="findings">
@@ -229,6 +233,11 @@ function Results({ outcome }: { outcome: RunOutcome }) {
                 <strong>{b.engine}</strong> error: {b.error}
               </li>
             ))}
+            {a11y > 0 && (
+              <li>
+                <span className="kind">accessibility</span> {a11y} problem(s); see the full report
+              </li>
+            )}
             {findings.map(({ engine, goal, f }, i) => (
               <li key={i}>
                 <strong>{engine}</strong> <span className="muted">goal {goal}</span>{" "}

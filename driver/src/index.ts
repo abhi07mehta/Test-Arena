@@ -9,6 +9,7 @@ import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } 
 import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
 import { isAllowedNavigation } from "./scope.js";
 import { pageOptions } from "./viewport.js";
+import { audit } from "./audit.js";
 
 type Engine = "chromium" | "firefox" | "webkit";
 
@@ -144,6 +145,16 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     }
   },
 
+  async "page.evaluate"(p) {
+    const { page } = session(p.sessionId);
+    // Allow-listed, bundled scripts only.
+    switch (p.script) {
+      case "axe":
+        return { violations: await audit(page) };
+      default:
+        throw new Error(`script ${String(p.script)} is not allowed`);
+    }
+  },
   async "session.close"(p) {
     const s = session(p.sessionId);
     sessions.delete(String(p.sessionId));

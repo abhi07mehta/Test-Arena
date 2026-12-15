@@ -22,6 +22,9 @@ pub struct Plan {
     pub viewport: Viewport,
     #[serde(default)]
     pub budget: Budget,
+    /// Automatic checks run on every page the agent visits.
+    #[serde(default)]
+    pub checks: Checks,
     /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
     /// separate login domain. Navigation anywhere else is blocked.
     #[serde(default)]
@@ -63,6 +66,26 @@ pub struct Budget {
     /// price or when list prices change.
     #[serde(default)]
     pub price: Option<Price>,
+}
+
+/// Automatic checks; all on by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checks {
+    /// axe-core WCAG 2.1 A/AA scan of each new page.
+    #[serde(default = "yes")]
+    pub accessibility: bool,
+}
+
+impl Default for Checks {
+    fn default() -> Self {
+        Self {
+            accessibility: true,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A spending cap with the price used to check it.
@@ -267,6 +290,16 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_checks_default_on() {
+        let base = "name: t\nbase_url: http://localhost/\ngoals: [x]\n";
+        assert!(Plan::from_yaml(base).unwrap().checks.accessibility);
+        let off = format!("{base}checks: {{ accessibility: false }}\n");
+        assert!(!Plan::from_yaml(&off).unwrap().checks.accessibility);
+        let empty = format!("{base}checks: {{}}\n");
+        assert!(Plan::from_yaml(&empty).unwrap().checks.accessibility);
+    }
 
     #[test]
     fn viewport_settings() {

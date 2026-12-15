@@ -99,7 +99,7 @@ Rust and the Playwright sidecar talk JSON-RPC 2.0 over the sidecar's stdin/stdou
 | `page.goto` | `sessionId`, `url` | `status`, `finalUrl` |
 | `page.observe` | `sessionId`, `screenshot` (bool), `screenshotPath` (PNG to write), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
 | `page.act` | `sessionId`, `action`: `{type, ...}` with type click / fill (`element`, `value`) / press (`key`) / navigate (`url`) / scroll (`dy`) / wait (`ms`) | `ok`, `error` |
-| `page.evaluate` | `sessionId`, `script` (allow-listed: axe-core, web vitals) | JSON result |
+| `page.evaluate` | `sessionId`, `script`: an allow-listed name, today only `axe` (axe-core WCAG 2.1 A/AA scan); anything else is refused | for `axe`: `violations`: `[{id, impact, help, helpUrl, nodes, targets}]` (`nodes` counts elements, `targets` lists up to 3 selectors) |
 | `session.close` | `sessionId` | trace and video paths |
 
 Page events (`console` errors, `pageerror`, `requestfailed`, `http` for 4xx/5xx responses, `blocked`) are buffered by the sidecar and returned with the next `page.observe`; the core records them against that step.

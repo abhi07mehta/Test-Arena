@@ -4,9 +4,13 @@ use crate::plan::CostLimit;
 use crate::scope::Scope;
 use crate::secrets::Secrets;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Mutex;
 use testarena_ai::{Action, AgentContext, AgentDecision, ModelProvider, Severity, Verdict};
-use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId};
+use testarena_driver::{
+    A11yViolation, ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId,
+};
 
 /// One completed step of the loop.
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +51,8 @@ pub enum FindingKind {
     HttpError,
     /// The page or the agent tried to leave the plan's allowed origins.
     BlockedNavigation,
+    /// An axe-core accessibility rule (WCAG 2.1 A/AA) broken on a page.
+    Accessibility,
 }
 
 impl FindingKind {
@@ -120,6 +126,41 @@ pub struct GoalEnv<'a> {
     pub explore: bool,
     /// Spending cap, checked against the model's total usage before each call.
     pub cost_limit: Option<CostLimit>,
+    /// Pages already scanned for accessibility in this browser; `None`
+    /// turns the scan off.
+    pub audited: Option<&'a Mutex<HashSet<String>>>,
+}
+
+/// Most pages scanned for accessibility per browser.
+pub const MAX_AUDITED_PAGES: usize = 50;
+
+/// `https://shop.test/cart?x=1#top` -> `/cart?x=1`.
+fn page_path(url: &str) -> &str {
+    let url = url.split('#').next().unwrap_or(url);
+    match url.find("://") {
+        Some(i) => url[i + 3..].find('/').map_or("/", |j| &url[i + 3 + j..]),
+        None => url,
+    }
+}
+
+fn a11y_severity(impact: Option<&str>) -> Severity {
+    match impact {
+        Some("critical" | "serious") => Severity::High,
+        Some("minor") => Severity::Low,
+        _ => Severity::Medium,
+    }
+}
+
+fn a11y_message(v: &A11yViolation, path: &str) -> String {
+    let example = v
+        .targets
+        .first()
+        .map(|t| format!(", e.g. `{t}`"))
+        .unwrap_or_default();
+    format!(
+        "{} ({}): {} element(s) on {path}{example}",
+        v.help, v.id, v.nodes
+    )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,6 +187,7 @@ pub async fn run_goal(
         goal_index,
         explore,
         cost_limit,
+        audited,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
@@ -176,6 +218,30 @@ pub async fn run_goal(
         obs.url = secrets.mask(&obs.url);
         obs.title = secrets.mask(&obs.title);
         obs.snapshot = secrets.mask(&obs.snapshot);
+        // Check each new http(s) page once per browser.
+        if let Some(seen) = audited {
+            let key = obs.url.split('#').next().unwrap_or_default().to_string();
+            let fresh = key.starts_with("http") && {
+                let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+                seen.len() < MAX_AUDITED_PAGES && seen.insert(key)
+            };
+            if fresh {
+                match driver.audit_accessibility(session).await {
+                    Ok(violations) => {
+                        let path = page_path(&obs.url).to_string();
+                        for v in &violations {
+                            findings.add(
+                                FindingKind::Accessibility,
+                                index,
+                                secrets.mask(&a11y_message(v, &path)),
+                                Some(a11y_severity(v.impact.as_deref())),
+                            );
+                        }
+                    }
+                    Err(e) => tracing::warn!(url = %obs.url, "accessibility scan failed: {e}"),
+                }
+            }
+        }
         for event in &mut obs.events {
             event.message = secrets.mask(&event.message);
             match event.kind.as_str() {
@@ -346,7 +412,6 @@ pub async fn run_goal(
 pub(crate) mod tests {
     use super::*;
     use async_trait::async_trait;
-    use std::sync::Mutex;
     use testarena_ai::ScriptedProvider;
     use testarena_driver::{LaunchOptions, Observation};
 
@@ -359,6 +424,7 @@ pub(crate) mod tests {
             goal_index: 0,
             explore: false,
             cost_limit: None,
+            audited: None,
         }
     }
 
@@ -369,6 +435,9 @@ pub(crate) mod tests {
         pub visited: Mutex<Vec<String>>,
         pub launches: Mutex<u32>,
         pub viewports: Mutex<Vec<testarena_driver::Viewport>>,
+        /// What the accessibility audit reports, and how often it ran.
+        pub a11y: Mutex<Vec<A11yViolation>>,
+        pub audits: Mutex<u32>,
         pub closes: Mutex<u32>,
         pub fail_launch: bool,
         pub launch_barrier: Option<tokio::sync::Barrier>,
@@ -436,6 +505,69 @@ pub(crate) mod tests {
             *self.closes.lock().unwrap() += 1;
             Ok(())
         }
+
+        async fn audit_accessibility(
+            &self,
+            _: &SessionId,
+        ) -> Result<Vec<A11yViolation>, DriverError> {
+            *self.audits.lock().unwrap() += 1;
+            Ok(self.a11y.lock().unwrap().clone())
+        }
+    }
+
+    #[test]
+    fn page_paths_and_severities() {
+        assert_eq!(page_path("https://shop.test/cart?x=1#top"), "/cart?x=1");
+        assert_eq!(page_path("http://localhost:3000"), "/");
+        assert_eq!(a11y_severity(Some("serious")), Severity::High);
+        assert_eq!(a11y_severity(Some("minor")), Severity::Low);
+        assert_eq!(a11y_severity(None), Severity::Medium);
+    }
+
+    #[tokio::test]
+    async fn each_page_is_audited_once_and_findings_do_not_fail_exploration() {
+        let driver = FakeDriver::default();
+        driver.a11y.lock().unwrap().push(A11yViolation {
+            id: "image-alt".into(),
+            impact: Some("critical".into()),
+            help: "Images must have alternate text".into(),
+            help_url: String::new(),
+            nodes: 2,
+            targets: vec!["img.logo".into()],
+        });
+        let waits = (0..3).map(|_| AgentDecision::Act {
+            action: Action::Wait { ms: 1 },
+            reason: "look".into(),
+        });
+        let model = ScriptedProvider::new(waits);
+        let (secrets, scope) = (Secrets::default(), Scope::default());
+        let seen = Mutex::new(HashSet::new());
+        let result = run_goal(
+            &driver,
+            &model,
+            &SessionId("fake-1".into()),
+            "Explore",
+            GoalEnv {
+                audited: Some(&seen),
+                explore: true,
+                ..env(3, &secrets, &scope)
+            },
+        )
+        .await
+        .unwrap();
+        // Three steps on the same page: one scan.
+        assert_eq!(*driver.audits.lock().unwrap(), 1);
+        assert_eq!(result.findings.len(), 1);
+        let f = &result.findings[0];
+        assert_eq!(f.kind, FindingKind::Accessibility);
+        assert_eq!(f.severity, Some(Severity::High));
+        assert!(
+            f.message.contains("(image-alt): 2 element(s) on /"),
+            "{}",
+            f.message
+        );
+        assert!(f.message.contains("`img.logo`"));
+        assert_eq!(result.verdict, Verdict::Pass);
     }
 
     #[tokio::test]

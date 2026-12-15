@@ -79,6 +79,10 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
 
+### Accessibility
+
+Every new page the agent visits (up to 50 per browser) is scanned with [axe-core](https://github.com/dequelabs/axe-core) against WCAG 2.1 A and AA. Problems appear in their own section of the report, most severe first, with the browsers that saw them. They do not change verdicts, and automated checks find only part of what a manual audit would. Turn the scan off with `checks: { accessibility: false }`.
+
 ### Viewports
 
 `viewport` sets the page size for every browser in the run: `desktop` (1280×800, the default), `tablet` (820×1180) or `phone` (390×844), or `WIDTHxHEIGHT` for a desktop window of any size. Tablet and phone also turn on touch events and mobile viewport handling (Firefox gets the size and touch only, as Playwright does not emulate mobile there). For a custom mobile size write `viewport: { width: 360, height: 740, mobile: true }`. `test-arena run --viewport phone` overrides the plan, so one plan can be checked at several sizes.
@@ -137,5 +141,7 @@ Contributions are very welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Good 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+The browser sidecar installs [axe-core](https://github.com/dequelabs/axe-core) (MPL-2.0) as an unmodified npm dependency; its license applies to its own files only.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Test-Arena by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

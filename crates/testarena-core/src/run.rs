@@ -79,6 +79,10 @@ pub async fn run_browser(
         }
     });
     let viewport = opts.viewport.unwrap_or(plan.viewport);
+    let audited = plan
+        .checks
+        .accessibility
+        .then(|| std::sync::Mutex::new(std::collections::HashSet::new()));
     let mut result = BrowserResult {
         engine,
         viewport,
@@ -151,6 +155,7 @@ pub async fn run_browser(
                     goal_index,
                     explore,
                     cost_limit,
+                    audited: audited.as_ref(),
                 },
             )
             .await

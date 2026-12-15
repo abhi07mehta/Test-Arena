@@ -16,7 +16,7 @@ export interface Plan {
 }
 
 export interface Finding {
-  kind: "bug" | "page_error" | "http_error" | "blocked_navigation";
+  kind: "bug" | "page_error" | "http_error" | "blocked_navigation" | "accessibility";
   step: number;
   message: string;
   severity?: "low" | "medium" | "high";
