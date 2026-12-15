@@ -5,6 +5,7 @@
 //! OpenAI-compatible, Ollama) live behind this trait so they can be swapped.
 
 pub mod anthropic;
+pub mod ollama;
 pub mod openai;
 pub mod prompt;
 
@@ -12,6 +13,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 pub use anthropic::AnthropicProvider;
+pub use ollama::OllamaProvider;
 pub use openai::OpenAiProvider;
 
 /// A single browser action the agent can request. The set is deliberately
@@ -122,8 +124,15 @@ pub fn provider_from_spec(
             }
             Ok(Box::new(p))
         }
+        "ollama" => {
+            let mut p = OllamaProvider::new(model);
+            if let Some(host) = env("OLLAMA_HOST").filter(|h| !h.is_empty()) {
+                p = p.with_base_url(host);
+            }
+            Ok(Box::new(p))
+        }
         other => Err(ModelError::Config(format!(
-            "unknown model provider `{other}` (supported: anthropic, openai)"
+            "unknown model provider `{other}` (supported: anthropic, openai, ollama)"
         ))),
     }
 }
@@ -207,6 +216,12 @@ mod tests {
             |k: &str| (k == "OPENAI_BASE_URL").then(|| "http://localhost:1234/v1".to_string());
         let p = provider_from_spec("openai/meta-llama/llama-4", env).unwrap();
         assert_eq!(p.name(), "openai/meta-llama/llama-4");
+    }
+
+    #[test]
+    fn builds_ollama_provider_without_any_env() {
+        let p = provider_from_spec("ollama/qwen3:8b", |_| None).unwrap();
+        assert_eq!(p.name(), "ollama/qwen3:8b");
     }
 
     #[test]
