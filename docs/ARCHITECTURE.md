@@ -97,19 +97,19 @@ Rust and the Playwright sidecar talk JSON-RPC 2.0 over the sidecar's stdin/stdou
 | --- | --- | --- |
 | `browser.launch` | `engine` (chromium / firefox / webkit), `headless`, `viewport` | `sessionId` |
 | `page.goto` | `sessionId`, `url` | `status`, `finalUrl` |
-| `page.observe` | `sessionId`, `screenshot` (bool) | accessibility tree with element refs, URL, title, optional screenshot path |
-| `page.act` | `sessionId`, `action` (click / fill / press / select / scroll / wait), `ref`, `value` | `ok`, `error` |
+| `page.observe` | `sessionId`, `screenshot` (bool), optional `maxChars` (default 30000) | `url`, `title`, `snapshot` (accessibility tree with element refs, truncated to `maxChars`), `events`, `screenshot` path or null |
+| `page.act` | `sessionId`, `action`: `{type, ...}` with type click / fill (`element`, `value`) / press (`key`) / navigate (`url`) / scroll (`dy`) / wait (`ms`) | `ok`, `error` |
 | `page.evaluate` | `sessionId`, `script` (allow-listed: axe-core, web vitals) | JSON result |
 | `session.close` | `sessionId` | trace and video paths |
 
 The sidecar also pushes notifications (`console`, `pageerror`, `requestfailed`) which the core records against the current step.
 
 ```json
-{"jsonrpc":"2.0","id":7,"method":"page.act","params":{"sessionId":"ff-1","action":"click","ref":"e42"}}
-{"jsonrpc":"2.0","id":7,"result":{"ok":true}}
+{"jsonrpc":"2.0","id":7,"method":"page.act","params":{"sessionId":"firefox-1","action":{"type":"click","element":"e42"}}}
+{"jsonrpc":"2.0","id":7,"result":{"ok":true,"error":null}}
 ```
 
-Element refs (`e42`) come from the latest `page.observe`, so the model never writes CSS selectors; this keeps actions robust and lets the export step translate refs into Playwright role-based locators.
+Element refs (`e42`, or `f1e3` inside an iframe) come from the latest `page.observe` (Playwright's `ariaSnapshot({ mode: "ai" })`) and are resolved with the `aria-ref=` locator. The sidecar also accepts `ref=e42` and `[ref=e42]`; any other `element` string is treated as a Playwright selector, for scripted plans and tests. The model only ever sees refs, so it never writes CSS selectors; this keeps actions robust and lets the export step translate refs into Playwright role-based locators.
 
 ## Data model and storage
 
