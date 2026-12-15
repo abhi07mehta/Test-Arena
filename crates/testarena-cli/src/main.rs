@@ -11,6 +11,8 @@ use testarena_core::{run_plan, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
 
+const SIDECAR_MISSING: &str = "browser sidecar not found (driver/dist/index.js); in a source checkout run `cd driver && npm install && npm run build`, or pass --driver / set TESTARENA_DRIVER";
+
 const EXAMPLE_PLAN: &str = include_str!("../../../examples/plans/smoke.yaml");
 
 #[derive(Parser)]
@@ -49,8 +51,11 @@ enum Command {
         #[arg(long, default_value = "test-arena-runs")]
         out: PathBuf,
         /// Path to the built sidecar entry point.
-        #[arg(long, default_value = "driver/dist/index.js")]
-        driver: PathBuf,
+        /// Path to the built sidecar entry point. By default `driver/dist/index.js`
+        /// is looked up from the working directory and from this executable's folder
+        /// (or set TESTARENA_DRIVER).
+        #[arg(long)]
+        driver: Option<PathBuf>,
         /// Node executable to run the sidecar with.
         #[arg(long, default_value = "node")]
         node: String,
@@ -104,7 +109,7 @@ async fn main() -> Result<()> {
             out,
             driver,
             node,
-        } => run(&plan, headed, model.as_deref(), &out, &driver, &node).await,
+        } => run(&plan, headed, model.as_deref(), &out, driver, &node).await,
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -149,25 +154,27 @@ async fn run(
     headed: bool,
     model_override: Option<&str>,
     out: &Path,
-    script: &Path,
+    script: Option<PathBuf>,
     node: &str,
 ) -> Result<()> {
     let plan = Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
     )?;
+    let plan_dir = plan_path.parent().unwrap_or(Path::new(""));
+    let spec = &testarena_ai::resolve_spec_paths(spec, plan_dir);
     let env = |k: &str| std::env::var(k).ok();
     let model = testarena_ai::provider_from_spec(spec, |k| {
         keychain::credential(k, env, &keychain::Keychain)
     })?;
     let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
-    if !script.exists() {
-        bail!(
-            "sidecar not found at {} — build it with `cd driver && npm install && npm run build`",
-            script.display()
-        );
-    }
-    let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, script)?);
+    let script = match script {
+        Some(path) if path.is_file() => path,
+        Some(path) => bail!("sidecar not found at {}", path.display()),
+        None => testarena_driver::locate_sidecar(&testarena_driver::default_sidecar_roots())
+            .context(SIDECAR_MISSING)?,
+    };
+    let driver: Arc<dyn BrowserDriver> = Arc::new(SidecarDriver::spawn(node, &script)?);
     let started = std::time::SystemTime::now();
     let run_dir = rundir::create_run_dir(out, started)?;
     let opts = RunOptions {
@@ -310,15 +317,11 @@ fn doctor() -> Result<()> {
         }
         _ => println!("node      MISSING — install Node.js 20 or newer"),
     }
-    let built = Path::new("driver/dist/index.js").exists();
-    println!(
-        "sidecar   {}",
-        if built {
-            "built"
-        } else {
-            "not built — run `cd driver && npm install && npm run build`"
-        }
-    );
+    match testarena_driver::locate_sidecar(&testarena_driver::default_sidecar_roots()) {
+        Some(path) if path.is_file() => println!("sidecar   {}", path.display()),
+        Some(path) => println!("sidecar   MISSING at {} (TESTARENA_DRIVER)", path.display()),
+        None => println!("sidecar   MISSING — {SIDECAR_MISSING}"),
+    }
     Ok(())
 }
 

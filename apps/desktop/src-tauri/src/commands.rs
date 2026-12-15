@@ -1,7 +1,7 @@
 //! Commands the UI calls. They use the same core as the CLI.
 
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
@@ -48,16 +48,19 @@ async fn run(
     // Apps started from the desktop do not inherit a shell environment, so
     // API keys are also looked up in the keychain (`test-arena secret set`).
     let env = |k: &str| std::env::var(k).ok();
+    let plan_dir = plan_path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let spec = testarena_ai::resolve_spec_paths(&spec, plan_dir);
     let model = testarena_ai::provider_from_spec(&spec, |k| {
         keychain::credential(k, env, &keychain::Keychain)
     })?;
     let secrets = keychain::load(&plan.secrets, env, &keychain::Keychain)?;
 
-    let plan_dir = plan_path
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let script = locate_sidecar(&search_roots(plan_dir)).ok_or(
+    let mut roots = vec![plan_dir.to_path_buf()];
+    roots.extend(testarena_driver::default_sidecar_roots());
+    let script = testarena_driver::locate_sidecar(&roots).ok_or(
         "could not find the browser sidecar (driver/dist/index.js); build it with `cd driver && npm install && npm run build`, or set TESTARENA_DRIVER",
     )?;
     let node = std::env::var("TESTARENA_NODE").unwrap_or_else(|_| "node".into());
@@ -93,49 +96,9 @@ async fn run(
     })
 }
 
-/// Where to look for the sidecar: the plan's folder, the working directory
-/// and the app's own folder, each with all their parents.
-fn search_roots(plan_dir: &Path) -> Vec<PathBuf> {
-    let mut roots = vec![plan_dir.to_path_buf()];
-    roots.extend(std::env::current_dir().ok());
-    roots.extend(
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
-    );
-    roots
-}
-
-/// `$TESTARENA_DRIVER` if set, else the first `driver/dist/index.js` found in
-/// a root or any of its parents.
-fn locate_sidecar(roots: &[PathBuf]) -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("TESTARENA_DRIVER") {
-        return Some(PathBuf::from(path));
-    }
-    roots.iter().find_map(|root| {
-        root.ancestors()
-            .map(|dir| dir.join("driver").join("dist").join("index.js"))
-            .find(|candidate| candidate.is_file())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_the_sidecar_in_a_parent_folder() {
-        let root = std::env::temp_dir().join(format!("testarena-desktop-{}", std::process::id()));
-        let nested = root.join("project").join("tests");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::create_dir_all(root.join("driver/dist")).unwrap();
-        std::fs::write(root.join("driver/dist/index.js"), "").unwrap();
-        assert_eq!(
-            locate_sidecar(std::slice::from_ref(&nested)),
-            Some(root.join("driver").join("dist").join("index.js"))
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-    }
 
     #[test]
     fn loads_the_example_plans() {

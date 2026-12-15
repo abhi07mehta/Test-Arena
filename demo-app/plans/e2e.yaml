@@ -3,7 +3,7 @@
 name: Demo shop e2e
 base_url: http://localhost:3000
 browsers: [chromium, firefox]
-model: scripted/demo-app/plans/e2e.script.json
+model: scripted/e2e.script.json   # relative to this file
 secrets: [DEMO_PASSWORD]
 budget:
   max_steps: 40

@@ -26,6 +26,8 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] Demo app with planted bugs (`demo-app/`) and an `e2e.yml` workflow that runs it with a scripted provider
 - [x] Desktop app skeleton (Tauri 2 + React): open a plan, run it, show the report
 - [ ] Release workflow: CLI binaries for Linux/macOS/Windows on tag `v*`
+- [ ] Cost budget (PRD F10): count tokens per model call, estimate cost from a price table, stop at `budget.max_cost_usd`, show cost in the report and summary
+- [ ] Viewport presets (PRD F7): `viewport: desktop | tablet | phone` in plans
 
 ## Phase 2: v0.2
 

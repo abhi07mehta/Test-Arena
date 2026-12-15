@@ -171,6 +171,18 @@ pub fn provider_from_spec(
     }
 }
 
+/// Make file paths inside a model spec relative to `base` (the plan's
+/// folder): `scripted/e2e.script.json` next to the plan works from any
+/// working directory. Other specs are returned unchanged.
+pub fn resolve_spec_paths(spec: &str, base: &std::path::Path) -> String {
+    match spec.split_once('/') {
+        Some(("scripted", path)) if std::path::Path::new(path).is_relative() => {
+            format!("scripted/{}", base.join(path).display())
+        }
+        _ => spec.to_string(),
+    }
+}
+
 /// A source of agent decisions: a hosted model, a local model, or a script.
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
@@ -256,6 +268,22 @@ mod tests {
     fn builds_ollama_provider_without_any_env() {
         let p = provider_from_spec("ollama/qwen3:8b", |_| None).unwrap();
         assert_eq!(p.name(), "ollama/qwen3:8b");
+    }
+
+    #[test]
+    fn script_paths_resolve_against_the_plan_folder() {
+        let base = std::path::Path::new("plans");
+        assert_eq!(
+            resolve_spec_paths("scripted/run.json", base),
+            format!("scripted/{}", base.join("run.json").display())
+        );
+        let abs = std::env::temp_dir().join("run.json");
+        let spec = format!("scripted/{}", abs.display());
+        assert_eq!(resolve_spec_paths(&spec, base), spec);
+        assert_eq!(
+            resolve_spec_paths("anthropic/claude-x", base),
+            "anthropic/claude-x"
+        );
     }
 
     #[test]

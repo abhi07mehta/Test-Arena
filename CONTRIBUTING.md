@@ -41,6 +41,16 @@ cargo test --workspace
 | CLI | `crates/testarena-cli` |
 | Playwright sidecar | `driver/` |
 
+## Releasing
+
+Maintainers only.
+
+1. Bump `version` in `[workspace.package]` of `Cargo.toml` (and in `apps/desktop`), update `Cargo.lock` with `cargo check`, and merge that to `main`.
+2. Tag the merge commit and push the tag: `git tag v0.1.0 && git push origin v0.1.0`. Tags with a hyphen (`v0.1.0-rc.1`) become pre-releases.
+3. `.github/workflows/release.yml` builds the CLI for Linux (x64, arm64), macOS (Apple silicon, Intel) and Windows (x64), packs each with the built sidecar and a checksum, smoke-tests it, and publishes a GitHub release with generated notes.
+
+Pull requests that change `release.yml` run the build and smoke test without publishing.
+
 ## Reporting bugs and security issues
 
 - Bugs: open a GitHub issue with steps to reproduce, your OS, and the plan file if possible (remove any secrets).
