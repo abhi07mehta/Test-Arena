@@ -2,6 +2,7 @@
 
 use crate::agent::{run_goal, GoalResult};
 use crate::plan::Plan;
+use crate::secrets::Secrets;
 use serde::Serialize;
 use std::sync::Arc;
 use testarena_ai::{ModelProvider, Verdict};
@@ -57,6 +58,7 @@ pub async fn run_browser(
     plan: &Plan,
     engine: Engine,
     opts: RunOptions,
+    secrets: &Secrets,
 ) -> BrowserResult {
     let mut result = BrowserResult {
         engine,
@@ -92,7 +94,7 @@ pub async fn run_browser(
                 ));
                 continue;
             }
-            match run_goal(driver, model, &session, goal, remaining).await {
+            match run_goal(driver, model, &session, goal, remaining, secrets).await {
                 Ok(g) => {
                     remaining = remaining.saturating_sub(g.steps.len() as u32);
                     result.goals.push(g);
@@ -134,12 +136,22 @@ pub async fn run_plan(
     model: Arc<dyn ModelProvider>,
     plan: Arc<Plan>,
     opts: RunOptions,
+    secrets: Arc<Secrets>,
 ) -> Vec<BrowserResult> {
     let mut tasks = tokio::task::JoinSet::new();
     for (index, engine) in plan.browsers.iter().copied().enumerate() {
-        let (driver, model, plan) = (driver.clone(), model.clone(), plan.clone());
+        let (driver, model, plan, secrets) =
+            (driver.clone(), model.clone(), plan.clone(), secrets.clone());
         tasks.spawn(async move {
-            let result = run_browser(driver.as_ref(), model.as_ref(), &plan, engine, opts).await;
+            let result = run_browser(
+                driver.as_ref(),
+                model.as_ref(),
+                &plan,
+                engine,
+                opts,
+                &secrets,
+            )
+            .await;
             (index, result)
         });
     }
@@ -207,6 +219,7 @@ mod tests {
             &plan(10, &["first", "second"]),
             Engine::Chromium,
             RunOptions::default(),
+            &Secrets::default(),
         )
         .await;
         assert!(r.error.is_none());
@@ -234,6 +247,7 @@ mod tests {
             &plan(3, &["first", "second"]),
             Engine::Firefox,
             RunOptions::default(),
+            &Secrets::default(),
         )
         .await;
         assert_eq!(r.steps(), 3);
@@ -253,6 +267,7 @@ mod tests {
             &plan(5, &["a", "b"]),
             Engine::Chromium,
             RunOptions::default(),
+            &Secrets::default(),
         )
         .await;
         assert!(r.passed());
@@ -271,6 +286,7 @@ mod tests {
             &plan(5, &["a"]),
             Engine::Webkit,
             RunOptions::default(),
+            &Secrets::default(),
         )
         .await;
         assert!(r.error.unwrap().contains("could not launch webkit"));
@@ -290,7 +306,14 @@ mod tests {
             "name: t\nbase_url: http://localhost/\nbrowsers: [webkit, chromium, firefox]\ngoals: [a]",
         )
         .unwrap();
-        let results = run_plan(driver, model, Arc::new(plan), RunOptions::default()).await;
+        let results = run_plan(
+            driver,
+            model,
+            Arc::new(plan),
+            RunOptions::default(),
+            Arc::default(),
+        )
+        .await;
         let engines: Vec<_> = results.iter().map(|r| r.engine).collect();
         assert_eq!(engines, [Engine::Webkit, Engine::Chromium, Engine::Firefox]);
         for r in &results {

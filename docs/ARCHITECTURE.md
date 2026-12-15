@@ -148,7 +148,7 @@ Artifacts: `runs/<run-id>/<engine>/` holds screenshots (PNG), `video.webm`, `tra
 
 The model never sees secret values, and nothing leaves the machine except calls to the user's chosen model provider.
 
-- **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked in logs, reports and prompts.
+- **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
 - **API keys.** Model provider keys also live in the keychain, never in plan files or the SQLite database.
 - **Scope guard.** Each plan has an allow-list of origins (default: the `base_url` origin). Navigation elsewhere is blocked and recorded as a finding.
 - **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block; the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.

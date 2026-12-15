@@ -1,5 +1,7 @@
 //! `test-arena` command-line interface.
 
+mod secrets;
+
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -49,8 +51,25 @@ enum Command {
         #[arg(long, default_value = "node")]
         node: String,
     },
+    /// Manage secrets (test-account passwords and the like) in the OS keychain.
+    ///
+    /// Plans list secret names; the agent types `{{NAME}}` and the value is
+    /// filled in only when it reaches the browser. On machines without a
+    /// keychain, set `TESTARENA_SECRET_<NAME>` instead.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
     /// Check that the tools Test-Arena needs are installed.
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Store a secret. Prompts for the value (hidden), or reads one line from stdin.
+    Set { name: String },
+    /// Remove a secret.
+    Delete { name: String },
 }
 
 #[tokio::main]
@@ -81,8 +100,31 @@ async fn main() -> Result<()> {
             driver,
             node,
         } => run(&plan, headed, model.as_deref(), &driver, &node).await,
+        Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
+}
+
+fn secret(command: SecretCommand) -> Result<()> {
+    use secrets::Store;
+    let store = secrets::Keychain;
+    match command {
+        SecretCommand::Set { name } => {
+            secrets::check_name(&name)?;
+            let value = secrets::read_value(&name)?;
+            store.set(&name, &value)?;
+            println!("saved {name} to the OS keychain");
+        }
+        SecretCommand::Delete { name } => {
+            secrets::check_name(&name)?;
+            if store.delete(&name)? {
+                println!("deleted {name}");
+            } else {
+                println!("{name} was not set");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn init(path: &Path) -> Result<()> {
@@ -109,6 +151,7 @@ async fn run(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
     )?;
     let model = testarena_ai::provider_from_spec(spec, |k| std::env::var(k).ok())?;
+    let secrets = secrets::load(&plan.secrets, |k| std::env::var(k).ok(), &secrets::Keychain)?;
     if !script.exists() {
         bail!(
             "sidecar not found at {} — build it with `cd driver && npm install && npm run build`",
@@ -129,7 +172,14 @@ async fn run(
         plan.base_url,
         engines.join(", ")
     );
-    let results = run_plan(driver, Arc::from(model), Arc::new(plan.clone()), opts).await;
+    let results = run_plan(
+        driver,
+        Arc::from(model),
+        Arc::new(plan.clone()),
+        opts,
+        Arc::new(secrets),
+    )
+    .await;
     print!("{}", summary(&plan, &results));
 
     let failed = results.iter().filter(|r| !r.passed()).count();

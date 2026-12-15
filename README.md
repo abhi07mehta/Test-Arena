@@ -72,6 +72,17 @@ goals:
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
 
+### Secrets
+
+Plans list secret *names*; values live in your OS keychain (macOS Keychain, Windows Credential Manager, GNOME Keyring/KWallet).
+
+```bash
+test-arena secret set TEST_USER_PASSWORD     # prompts without echo
+echo "$PASSWORD" | test-arena secret set TEST_USER_PASSWORD
+```
+
+The agent writes `{{TEST_USER_PASSWORD}}`; the value is filled in only when the action reaches the browser and is masked back to the placeholder in everything the model, logs and reports see. On CI or machines without a keychain, set `TESTARENA_SECRET_TEST_USER_PASSWORD` instead.
+
 ## Repository layout
 
 | Path | What it is |
