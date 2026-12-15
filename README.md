@@ -69,6 +69,7 @@ goals:
 | --- | --- | --- |
 | Anthropic | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL` |
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
+| Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
 
 ## Repository layout
 
