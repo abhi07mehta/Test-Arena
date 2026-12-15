@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
-use testarena_core::{keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport};
+use testarena_core::{
+    history, keychain, run_plan as run_core, rundir, Plan, RunOptions, RunReport,
+};
 use testarena_driver::{BrowserDriver, SidecarDriver};
 
 /// What a finished run hands back to the UI.
@@ -85,7 +87,7 @@ async fn run(
         Arc::new(secrets),
     )
     .await;
-    let report = RunReport::new(
+    let mut report = RunReport::new(
         &plan,
         &model_name,
         rundir::iso8601(started),
@@ -93,6 +95,10 @@ async fn run(
         results,
     )
     .with_usage(model.usage(), plan.price_for(&model_name));
+    let db = plan_dir.join("test-arena-runs").join(history::DB_FILE);
+    if let Err(e) = history::compare_and_record(&db, &mut report, &run_dir) {
+        eprintln!("warning: {e}; this run is not in the history");
+    }
     report.write(&run_dir)?;
     Ok(RunOutcome {
         report,

@@ -32,7 +32,7 @@ The agent repeats **observe → decide → act → verify** until the goal is me
 
 **From a release:** download the archive for your platform from [Releases](https://github.com/abhi07mehta/Test-Arena/releases), unpack it and follow `INSTALL.txt` (Node.js 20+, then `npm install` and `npx playwright install` in its `driver` folder). The `test-arena` binary finds its driver next to itself.
 
-**From source:** requires [Rust](https://rustup.rs) 1.80+ and [Node.js](https://nodejs.org) 20+.
+**From source:** requires [Rust](https://rustup.rs) 1.85+ and [Node.js](https://nodejs.org) 20+.
 
 ```bash
 git clone https://github.com/abhi07mehta/Test-Arena.git
@@ -81,6 +81,10 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 | Anthropic | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL` |
 | OpenAI and OpenAI-compatible servers | `openai/gpt-5`, `openai/meta-llama/llama-4` | `OPENAI_API_KEY`; set `OPENAI_BASE_URL` (e.g. `http://localhost:1234/v1`) for OpenRouter, Groq, vLLM, LM Studio and others. A key is optional when a base URL is set. |
 | Ollama (local) | `ollama/qwen3:8b` | Optional `OLLAMA_HOST` (default `http://localhost:11434`). No key; page content never leaves your machine. Run `ollama pull <model>` first. |
+
+### History
+
+Every run is recorded in `test-arena-runs/history.db` (SQLite, next to the run folders). After each run the CLI and the report say what changed since the previous run of the same plan: goals that regressed or got fixed, new findings and findings that went away. `test-arena history` lists past runs with links to their reports.
 
 ### Export a Playwright test
 

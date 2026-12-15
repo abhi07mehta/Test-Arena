@@ -180,6 +180,7 @@ function Results({ outcome }: { outcome: RunOutcome }) {
         >
           {report.usage.calls} model call(s){costLabel(report.cost_usd)}
         </span>
+        {report.changes && <span className="muted">{changesLabel(report.changes)}</span>}
         <button type="button" onClick={() => invoke("open_report", { path: report_path })}>
           Open full report
         </button>
@@ -257,4 +258,10 @@ function costLabel(cost: number | null): string {
   if (cost === null) return "";
   if (cost > 0 && cost < 0.01) return " · < $0.01";
   return ` · ≈ $${cost.toFixed(2)}`;
+}
+
+/** "2 changes since the last run", or "no changes since the last run". */
+function changesLabel(c: NonNullable<RunOutcome["report"]["changes"]>): string {
+  const n = c.verdicts.length + c.new_findings.length + c.gone_findings.length;
+  return n === 0 ? "no changes since the last run" : `${n} change(s) since the last run`;
 }

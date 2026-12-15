@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod export;
+pub mod history;
 pub mod keychain;
 pub mod plan;
 pub mod report;

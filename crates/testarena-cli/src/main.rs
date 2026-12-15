@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use testarena_core::{keychain, rundir};
+use testarena_core::{history, keychain, rundir};
 use testarena_core::{run_plan, usage_line, BrowserResult, Plan, RunOptions, RunReport};
 use testarena_driver::BrowserDriver;
 use testarena_driver::{SidecarDriver, Viewport};
@@ -76,6 +76,18 @@ enum Command {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
+    /// List past runs, newest first.
+    History {
+        /// Only runs of the plan with this name.
+        #[arg(long)]
+        plan: Option<String>,
+        /// The runs folder whose history to show.
+        #[arg(long, default_value = "test-arena-runs")]
+        out: PathBuf,
+        /// How many runs to list.
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
     /// Manage secrets (test-account passwords and the like) in the OS keychain.
     ///
     /// Plans list secret names; the agent types `{{NAME}}` and the value is
@@ -139,6 +151,7 @@ async fn main() -> Result<()> {
             .await
         }
         Command::Export { run, browser, out } => export(&run, browser, out),
+        Command::History { plan, out, limit } => list_history(plan.as_deref(), &out, limit),
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
@@ -185,6 +198,29 @@ fn export(
         println!(
             "{} step(s) need a locator written by hand (marked TODO)",
             test.unresolved
+        );
+    }
+    Ok(())
+}
+
+fn list_history(plan: Option<&str>, out: &Path, limit: u32) -> Result<()> {
+    let db = out.join(history::DB_FILE);
+    if !db.is_file() {
+        println!("no runs recorded in {} yet", out.display());
+        return Ok(());
+    }
+    let rows = history::History::open(&db)?.list(plan, limit)?;
+    if rows.is_empty() {
+        println!("no matching runs");
+    }
+    for r in rows {
+        let cost = r.cost_usd.map(|c| format!("  ${c:.2}")).unwrap_or_default();
+        println!(
+            "{}  {:<4}  {}{cost}  {}",
+            r.started_at,
+            if r.passed { "PASS" } else { "FAIL" },
+            r.plan,
+            Path::new(&r.run_dir).join("report.html").display()
         );
     }
     Ok(())
@@ -282,7 +318,7 @@ async fn run(
     .await;
     print!("{}", summary(&plan, &results));
 
-    let report = RunReport::new(
+    let mut report = RunReport::new(
         &plan,
         model_name,
         rundir::iso8601(started),
@@ -297,6 +333,24 @@ async fn run(
                 "Stopped calling the model near the cost budget of ${:.2}.",
                 limit.max_usd
             );
+        }
+    }
+    if let Err(e) = history::compare_and_record(&out.join(history::DB_FILE), &mut report, &run_dir)
+    {
+        eprintln!("warning: {e}; this run is not in the history");
+    }
+    if let Some(changes) = &report.changes {
+        let lines = history::describe(changes);
+        if lines.is_empty() {
+            println!(
+                "No changes since the last run ({}).",
+                changes.previous_started_at
+            );
+        } else {
+            println!("\nSince the last run ({}):", changes.previous_started_at);
+            for line in lines {
+                println!("  {line}");
+            }
         }
     }
     match report.write(&run_dir) {
