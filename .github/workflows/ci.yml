@@ -12,6 +12,7 @@ jobs:
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +33,7 @@ jobs:
   driver:
     name: Playwright sidecar
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: driver
@@ -50,6 +52,7 @@ jobs:
   desktop:
     name: Desktop app (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install Tauri system libraries
