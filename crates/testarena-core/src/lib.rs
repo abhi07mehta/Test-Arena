@@ -8,6 +8,7 @@ pub mod history;
 pub mod keychain;
 pub mod plan;
 pub mod report;
+mod report_html;
 pub mod run;
 pub mod rundir;
 pub mod scope;
