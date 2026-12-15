@@ -1,0 +1,41 @@
+{
+  "goals": {
+    "Sign in with the demo account": [
+      { "decision": "act", "action": { "type": "navigate", "url": "/login" }, "reason": "open sign-in" },
+      { "decision": "act", "action": { "type": "fill", "element": "input[name=email]", "value": "demo@example.com" }, "reason": "email" },
+      { "decision": "act", "action": { "type": "fill", "element": "input[name=password]", "value": "{{DEMO_PASSWORD}}" }, "reason": "password" },
+      { "decision": "act", "action": { "type": "click", "element": "main >> role=button[name=\"Sign in\"]" }, "reason": "submit" },
+      { "decision": "finish", "verdict": "pass", "reason": "account page shown" }
+    ],
+    "Search for mug": [
+      { "decision": "act", "action": { "type": "fill", "element": "input[name=q]", "value": "mug" }, "reason": "type a query" },
+      { "decision": "act", "action": { "type": "press", "key": "Enter" }, "reason": "search" },
+      { "decision": "finish", "verdict": "fail", "reason": "searching for mug shows no products although Coffee Mug exists" }
+    ],
+    "Buy two coffee mugs and check the total": [
+      { "decision": "act", "action": { "type": "navigate", "url": "/product/1" }, "reason": "open the mug" },
+      { "decision": "act", "action": { "type": "fill", "element": "input[name=qty]", "value": "2" }, "reason": "two of them" },
+      { "decision": "act", "action": { "type": "click", "element": "main >> role=button[name=\"Add to cart\"]" }, "reason": "add" },
+      { "decision": "report", "bug": "Cart total is $12.00 for 2 x $12.00 mugs; quantity ignored", "severity": "high" },
+      { "decision": "finish", "verdict": "fail", "reason": "wrong total" }
+    ],
+    "Add the water bottle to the cart": [
+      { "decision": "act", "action": { "type": "navigate", "url": "/product/3" }, "reason": "open the bottle" },
+      { "decision": "act", "action": { "type": "click", "element": "#add-js" }, "reason": "add" },
+      { "decision": "act", "action": { "type": "wait", "ms": 500 }, "reason": "give it a moment" },
+      { "decision": "finish", "verdict": "fail", "reason": "nothing happens; the page threw an error" }
+    ],
+    "Place the order with a coupon": [
+      { "decision": "act", "action": { "type": "navigate", "url": "/cart" }, "reason": "open the cart" },
+      { "decision": "act", "action": { "type": "fill", "element": "#coupon", "value": "SAVE10" }, "reason": "coupon" },
+      { "decision": "act", "action": { "type": "click", "element": "#place-order" }, "reason": "order" },
+      { "decision": "act", "action": { "type": "wait", "ms": 800 }, "reason": "wait for the result" },
+      { "decision": "finish", "verdict": "fail", "reason": "the order did not go through" }
+    ],
+    "Follow the blog link in the footer": [
+      { "decision": "act", "action": { "type": "click", "element": "role=link[name=\"Our blog\"]" }, "reason": "open the blog" },
+      { "decision": "act", "action": { "type": "wait", "ms": 300 }, "reason": "let it navigate" },
+      { "decision": "finish", "verdict": "pass", "reason": "stayed in scope" }
+    ]
+  }
+}

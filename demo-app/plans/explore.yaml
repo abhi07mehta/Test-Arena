@@ -1,0 +1,17 @@
+# Let a real model loose on the demo shop and compare its findings with BUGS.md.
+#   node demo-app/server.mjs &
+#   export ANTHROPIC_API_KEY=...        (or pass --model ollama/qwen3:8b)
+#   test-arena secret set DEMO_PASSWORD (value: correct-horse)
+#   test-arena run demo-app/plans/explore.yaml
+name: Explore the demo shop
+base_url: http://localhost:3000
+browsers: [chromium, firefox]
+model: anthropic/claude-sonnet-5-5
+mode: explore
+secrets: [DEMO_PASSWORD]
+budget:
+  max_steps: 80
+goals:
+  - "Search and browse the catalogue: every product page, price and link"
+  - "The cart and checkout: quantities, removing items, coupons, placing an order"
+  - "Signing in (the test account is demo@example.com with password {{DEMO_PASSWORD}}), the newsletter and the footer links"
