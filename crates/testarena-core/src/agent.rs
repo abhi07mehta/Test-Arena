@@ -1,8 +1,9 @@
 //! The observe → decide → act → verify loop for one goal in one browser.
 
+use crate::secrets::Secrets;
 use serde::Serialize;
 use testarena_ai::{AgentContext, AgentDecision, ModelProvider, Verdict};
-use testarena_driver::{BrowserDriver, DriverError, PageEvent, SessionId};
+use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId};
 
 /// One completed step of the loop.
 #[derive(Debug, Clone, Serialize)]
@@ -51,13 +52,20 @@ pub async fn run_goal(
     session: &SessionId,
     goal: &str,
     max_steps: u32,
+    secrets: &Secrets,
 ) -> Result<GoalResult, AgentError> {
     let mut steps = Vec::new();
     let mut history = Vec::new();
 
     for index in 0..max_steps {
-        // Observe
-        let obs = driver.observe(session).await?;
+        // Observe. Secret values are masked before anything else sees them.
+        let mut obs = driver.observe(session).await?;
+        obs.url = secrets.mask(&obs.url);
+        obs.title = secrets.mask(&obs.title);
+        obs.snapshot = secrets.mask(&obs.snapshot);
+        for event in &mut obs.events {
+            event.message = secrets.mask(&event.message);
+        }
 
         // Decide
         let ctx = AgentContext {
@@ -87,8 +95,18 @@ pub async fn run_goal(
                 });
             }
             AgentDecision::Act { action, reason } => {
-                // Act
-                let outcome = driver.act(session, action).await?;
+                // Act: fill `{{NAME}}` placeholders only at the last moment.
+                let outcome = match secrets.fill_action(action) {
+                    Ok(filled) => {
+                        let mut outcome = driver.act(session, &filled).await?;
+                        outcome.error = outcome.error.map(|e| secrets.mask(&e));
+                        outcome
+                    }
+                    Err(e) => ActionOutcome {
+                        ok: false,
+                        error: Some(e),
+                    },
+                };
                 // Verify: record the outcome and anything the page reported.
                 history.push(format!(
                     "{index}: {action:?} ({reason}) -> {}",
@@ -120,7 +138,7 @@ pub(crate) mod tests {
     use async_trait::async_trait;
     use std::sync::Mutex;
     use testarena_ai::{Action, ScriptedProvider};
-    use testarena_driver::{ActionOutcome, LaunchOptions, Observation};
+    use testarena_driver::{LaunchOptions, Observation};
 
     /// A fake browser that records what it is asked to do.
     #[derive(Default)]
@@ -131,6 +149,8 @@ pub(crate) mod tests {
         pub closes: Mutex<u32>,
         pub fail_launch: bool,
         pub launch_barrier: Option<tokio::sync::Barrier>,
+        /// Text the page shows; defaults to one "Sign up" button.
+        pub page_text: Mutex<Option<String>>,
     }
 
     #[async_trait]
@@ -152,15 +172,26 @@ pub(crate) mod tests {
             Ok(())
         }
         async fn observe(&self, _: &SessionId) -> Result<Observation, DriverError> {
+            let snapshot = self
+                .page_text
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "- button \"Sign up\" [ref=e1]".into());
             Ok(Observation {
                 url: "http://localhost/".into(),
                 title: "Home".into(),
-                snapshot: "- button \"Sign up\" [ref=e1]".into(),
+                snapshot,
                 ..Default::default()
             })
         }
         async fn act(&self, _: &SessionId, action: &Action) -> Result<ActionOutcome, DriverError> {
             self.actions.lock().unwrap().push(action.clone());
+            // Like a real page, show what was typed.
+            if let Action::Fill { value, .. } = action {
+                *self.page_text.lock().unwrap() =
+                    Some(format!("- textbox \"Password\" [ref=e1]: {value}"));
+            }
             Ok(ActionOutcome {
                 ok: true,
                 error: None,
@@ -188,9 +219,16 @@ pub(crate) mod tests {
             },
         ]);
         let session = SessionId("fake-1".into());
-        let result = run_goal(&driver, &model, &session, "Open sign-up", 10)
-            .await
-            .unwrap();
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Open sign-up",
+            10,
+            &Secrets::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(result.verdict, Verdict::Pass);
         assert_eq!(result.steps.len(), 2);
@@ -206,11 +244,93 @@ pub(crate) mod tests {
         });
         let model = ScriptedProvider::new(clicks);
         let session = SessionId("fake-1".into());
-        let result = run_goal(&driver, &model, &session, "Never ends", 3)
-            .await
-            .unwrap();
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Never ends",
+            3,
+            &Secrets::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(result.verdict, Verdict::Blocked);
         assert_eq!(result.steps.len(), 3);
+    }
+
+    /// Records what the model is shown.
+    struct RecordingProvider {
+        inner: ScriptedProvider,
+        seen: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ModelProvider for RecordingProvider {
+        fn name(&self) -> &str {
+            "recording"
+        }
+        async fn next_decision(
+            &self,
+            ctx: &AgentContext,
+        ) -> Result<AgentDecision, testarena_ai::ModelError> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(format!("{}\n{}", ctx.snapshot, ctx.history.join("\n")));
+            self.inner.next_decision(ctx).await
+        }
+    }
+
+    #[tokio::test]
+    async fn secrets_reach_the_page_but_never_the_model() {
+        let driver = FakeDriver::default();
+        let fill = |value: &str| AgentDecision::Act {
+            action: Action::Fill {
+                element: "e1".into(),
+                value: value.into(),
+            },
+            reason: "type password".into(),
+        };
+        let model = RecordingProvider {
+            inner: ScriptedProvider::new([
+                fill("{{PASSWORD}}"),
+                fill("{{INVENTED}}"),
+                AgentDecision::Finish {
+                    verdict: Verdict::Pass,
+                    reason: "done".into(),
+                },
+            ]),
+            seen: Mutex::default(),
+        };
+        let secrets = Secrets::new([("PASSWORD".to_string(), "hunter22".to_string())]);
+        let session = SessionId("fake-1".into());
+        let result = run_goal(&driver, &model, &session, "Log in", 10, &secrets)
+            .await
+            .unwrap();
+
+        // The page got the real value, once; the invented secret never reached it.
+        let actions = driver.actions.lock().unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            actions[0],
+            Action::Fill {
+                element: "e1".into(),
+                value: "hunter22".into()
+            }
+        );
+        // The model saw the placeholder where the page showed the value.
+        let seen = model.seen.lock().unwrap();
+        assert!(seen.iter().all(|s| !s.contains("hunter22")), "{seen:?}");
+        assert!(seen[1].contains(": {{PASSWORD}}"), "{seen:?}");
+        // The invented placeholder failed as a step instead of reaching the page.
+        assert!(!result.steps[1].ok);
+        assert!(result.steps[1]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("unknown secret {{INVENTED}}"));
+        let record = serde_json::to_string(&result).unwrap();
+        assert!(!record.contains("hunter22"));
     }
 }

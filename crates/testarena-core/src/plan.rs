@@ -84,6 +84,15 @@ impl Plan {
                 self.base_url
             )));
         }
+        if let Some(bad) = self
+            .secrets
+            .iter()
+            .find(|n| !crate::secrets::is_valid_name(n))
+        {
+            return Err(PlanError::Invalid(format!(
+                "secret name `{bad}` must use only letters, digits and _, and not start with a digit"
+            )));
+        }
         if self.budget.max_steps == 0 {
             return Err(PlanError::Invalid(
                 "budget.max_steps must be at least 1".into(),
@@ -127,6 +136,13 @@ goals:
     fn rejects_plan_without_goals() {
         let err = Plan::from_yaml("name: x\nbase_url: https://example.com\ngoals: []").unwrap_err();
         assert!(matches!(err, PlanError::Invalid(_)));
+    }
+
+    #[test]
+    fn rejects_bad_secret_names() {
+        let err = Plan::from_yaml("name: x\nbase_url: http://x/\nsecrets: [my-pass]\ngoals: [a]")
+            .unwrap_err();
+        assert!(err.to_string().contains("my-pass"));
     }
 
     #[test]

@@ -23,6 +23,10 @@ testarena-driver = { path = "crates/testarena-driver" }
 anyhow = "1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
+# OS keychain: macOS Keychain, Windows Credential Manager, Secret Service on Linux
+# (pure-Rust zbus, so no system libdbus is needed to build).
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+rpassword = "7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
