@@ -2,7 +2,7 @@
 # The "model" is a script, so this needs no API key; see e2e.script.json.
 name: Demo shop e2e
 base_url: http://localhost:3000
-browsers: [chromium, firefox]
+browsers: [chromium, firefox, webkit]
 model: scripted/e2e.script.json   # relative to this file
 secrets: [DEMO_PASSWORD]
 budget:

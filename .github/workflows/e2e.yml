@@ -30,7 +30,7 @@ jobs:
         run: |
           npm install
           npm run build
-          npx playwright install --with-deps chromium firefox
+          npx playwright install --with-deps chromium firefox webkit
       - run: cargo build -p testarena-cli
       - name: Start the demo shop
         run: |

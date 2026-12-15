@@ -41,6 +41,9 @@ cd Test-Arena
 # Build the Playwright sidecar and download browsers
 cd driver && npm install && npm run build && npm run browsers && cd ..
 
+# On Linux, also install the system libraries the browsers need (WebKit needs the most)
+# cd driver && sudo npx playwright install-deps && cd ..
+
 # Check your setup
 cargo run -p testarena-cli -- doctor
 
@@ -82,6 +85,10 @@ Set `mode: explore` and the agent roams the site like a curious tester instead o
 ### Accessibility
 
 Every new page the agent visits (up to 50 per browser) is scanned with [axe-core](https://github.com/dequelabs/axe-core) against WCAG 2.1 A and AA. Problems appear in their own section of the report, most severe first, with the browsers that saw them. They do not change verdicts, and automated checks find only part of what a manual audit would. Turn the scan off with `checks: { accessibility: false }`.
+
+### Browsers
+
+`browsers` takes any of `chromium`, `firefox` and `webkit`, all run at the same time. WebKit is Playwright's build of Safari's engine, so it catches most Safari-only problems on every platform. Each browser's results, screenshots and findings are kept apart in the report. CI runs every change in all three.
 
 ### Viewports
 
