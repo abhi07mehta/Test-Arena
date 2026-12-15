@@ -1,6 +1,6 @@
 //! Running a plan: every browser in parallel, goals in order within each.
 
-use crate::agent::{run_goal, GoalResult};
+use crate::agent::{run_goal, GoalEnv, GoalResult};
 use crate::plan::Plan;
 use crate::secrets::Secrets;
 use serde::Serialize;
@@ -60,6 +60,7 @@ pub async fn run_browser(
     opts: RunOptions,
     secrets: &Secrets,
 ) -> BrowserResult {
+    let scope = plan.scope();
     let mut result = BrowserResult {
         engine,
         goals: Vec::new(),
@@ -71,6 +72,7 @@ pub async fn run_browser(
             engine,
             headless: opts.headless,
             viewport: opts.viewport,
+            allowed_origins: scope.origins().to_vec(),
         })
         .await
     {
@@ -94,7 +96,19 @@ pub async fn run_browser(
                 ));
                 continue;
             }
-            match run_goal(driver, model, &session, goal, remaining, secrets).await {
+            match run_goal(
+                driver,
+                model,
+                &session,
+                goal,
+                GoalEnv {
+                    max_steps: remaining,
+                    secrets,
+                    scope: &scope,
+                },
+            )
+            .await
+            {
                 Ok(g) => {
                     remaining = remaining.saturating_sub(g.steps.len() as u32);
                     result.goals.push(g);

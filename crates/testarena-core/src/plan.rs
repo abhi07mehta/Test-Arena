@@ -1,5 +1,6 @@
 //! Test plan files (YAML) that live in the user's repository.
 
+use crate::scope::{origin_of, Scope};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use testarena_driver::Engine;
@@ -16,6 +17,10 @@ pub struct Plan {
     pub model: Option<String>,
     #[serde(default)]
     pub budget: Budget,
+    /// Extra origins the agent may navigate to besides `base_url`'s, e.g. a
+    /// separate login domain. Navigation anywhere else is blocked.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
     /// Names of secrets to load from the OS keychain. Values never appear in the plan.
     #[serde(default)]
     pub secrets: Vec<String>,
@@ -69,6 +74,13 @@ impl Plan {
         Self::from_yaml(&std::fs::read_to_string(path)?)
     }
 
+    /// Origins this plan may visit: `base_url`'s plus `allowed_origins`.
+    pub fn scope(&self) -> Scope {
+        Scope::new(
+            std::iter::once(self.base_url.clone()).chain(self.allowed_origins.iter().cloned()),
+        )
+    }
+
     fn validate(&self) -> Result<(), PlanError> {
         if self.goals.is_empty() {
             return Err(PlanError::Invalid("a plan needs at least one goal".into()));
@@ -82,6 +94,17 @@ impl Plan {
             return Err(PlanError::Invalid(format!(
                 "base_url must start with http:// or https://, got `{}`",
                 self.base_url
+            )));
+        }
+        if origin_of(&self.base_url).is_none() {
+            return Err(PlanError::Invalid(format!(
+                "base_url `{}` is not a valid http(s) URL",
+                self.base_url
+            )));
+        }
+        if let Some(bad) = self.allowed_origins.iter().find(|o| origin_of(o).is_none()) {
+            return Err(PlanError::Invalid(format!(
+                "allowed_origins entry `{bad}` must be an http(s) origin like https://login.example.com"
             )));
         }
         if let Some(bad) = self
@@ -143,6 +166,22 @@ goals:
         let err = Plan::from_yaml("name: x\nbase_url: http://x/\nsecrets: [my-pass]\ngoals: [a]")
             .unwrap_err();
         assert!(err.to_string().contains("my-pass"));
+    }
+
+    #[test]
+    fn scope_includes_base_url_and_extra_origins() {
+        let plan = Plan::from_yaml(
+            "name: x\nbase_url: http://localhost:3000/app\nallowed_origins: [https://login.example.com/]\ngoals: [a]",
+        )
+        .unwrap();
+        assert_eq!(
+            plan.scope().origins(),
+            ["http://localhost:3000", "https://login.example.com"]
+        );
+        let err =
+            Plan::from_yaml("name: x\nbase_url: http://x/\nallowed_origins: [login]\ngoals: [a]")
+                .unwrap_err();
+        assert!(err.to_string().contains("allowed_origins"));
     }
 
     #[test]

@@ -5,9 +5,11 @@
 pub mod agent;
 pub mod plan;
 pub mod run;
+pub mod scope;
 pub mod secrets;
 
-pub use agent::{run_goal, GoalResult, StepRecord};
+pub use agent::{run_goal, Finding, FindingKind, GoalEnv, GoalResult, StepRecord};
 pub use plan::{Budget, Plan, PlanError};
 pub use run::{run_browser, run_plan, BrowserResult, RunOptions};
+pub use scope::Scope;
 pub use secrets::Secrets;

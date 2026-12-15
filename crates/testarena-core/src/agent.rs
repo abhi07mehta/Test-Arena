@@ -1,8 +1,9 @@
 //! The observe → decide → act → verify loop for one goal in one browser.
 
+use crate::scope::Scope;
 use crate::secrets::Secrets;
 use serde::Serialize;
-use testarena_ai::{AgentContext, AgentDecision, ModelProvider, Verdict};
+use testarena_ai::{Action, AgentContext, AgentDecision, ModelProvider, Verdict};
 use testarena_driver::{ActionOutcome, BrowserDriver, DriverError, PageEvent, SessionId};
 
 /// One completed step of the loop.
@@ -16,6 +17,23 @@ pub struct StepRecord {
     pub events: Vec<PageEvent>,
 }
 
+/// Something worth a tester's attention that the run itself detected, apart
+/// from the model's verdict.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Finding {
+    pub kind: FindingKind,
+    /// Index of the step during which it was detected.
+    pub step: u32,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingKind {
+    /// The page or the agent tried to leave the plan's allowed origins.
+    BlockedNavigation,
+}
+
 /// Result of testing one goal in one browser session.
 #[derive(Debug, Clone, Serialize)]
 pub struct GoalResult {
@@ -23,6 +41,7 @@ pub struct GoalResult {
     pub verdict: Verdict,
     pub reason: String,
     pub steps: Vec<StepRecord>,
+    pub findings: Vec<Finding>,
 }
 
 impl GoalResult {
@@ -33,8 +52,18 @@ impl GoalResult {
             verdict,
             reason: reason.to_string(),
             steps: Vec::new(),
+            findings: Vec::new(),
         }
     }
+}
+
+/// What a goal runs with besides the browser and the model.
+#[derive(Debug, Clone, Copy)]
+pub struct GoalEnv<'a> {
+    /// Steps this goal may take.
+    pub max_steps: u32,
+    pub secrets: &'a Secrets,
+    pub scope: &'a Scope,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,11 +80,16 @@ pub async fn run_goal(
     model: &dyn ModelProvider,
     session: &SessionId,
     goal: &str,
-    max_steps: u32,
-    secrets: &Secrets,
+    env: GoalEnv<'_>,
 ) -> Result<GoalResult, AgentError> {
+    let GoalEnv {
+        max_steps,
+        secrets,
+        scope,
+    } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
+    let mut findings = Vec::new();
 
     for index in 0..max_steps {
         // Observe. Secret values are masked before anything else sees them.
@@ -65,6 +99,17 @@ pub async fn run_goal(
         obs.snapshot = secrets.mask(&obs.snapshot);
         for event in &mut obs.events {
             event.message = secrets.mask(&event.message);
+            if event.kind == "blocked" {
+                history.push(format!(
+                    "note: the page tried to go to {} and was stopped (outside the sites under test)",
+                    event.message
+                ));
+                findings.push(Finding {
+                    kind: FindingKind::BlockedNavigation,
+                    step: index,
+                    message: format!("navigation to {} blocked", event.message),
+                });
+            }
         }
 
         // Decide
@@ -92,11 +137,26 @@ pub async fn run_goal(
                     verdict: *verdict,
                     reason: reason.clone(),
                     steps,
+                    findings,
                 });
             }
             AgentDecision::Act { action, reason } => {
-                // Act: fill `{{NAME}}` placeholders only at the last moment.
-                let outcome = match secrets.fill_action(action) {
+                // Act: check the scope, then fill `{{NAME}}` placeholders
+                // only at the last moment.
+                let checked = match action {
+                    Action::Navigate { url } => scope
+                        .check_navigation(&obs.url, url)
+                        .map(|url| Action::Navigate { url })
+                        .inspect_err(|e| {
+                            findings.push(Finding {
+                                kind: FindingKind::BlockedNavigation,
+                                step: index,
+                                message: e.clone(),
+                            })
+                        }),
+                    other => Ok(other.clone()),
+                };
+                let outcome = match checked.and_then(|a| secrets.fill_action(&a)) {
                     Ok(filled) => {
                         let mut outcome = driver.act(session, &filled).await?;
                         outcome.error = outcome.error.map(|e| secrets.mask(&e));
@@ -108,10 +168,13 @@ pub async fn run_goal(
                     },
                 };
                 // Verify: record the outcome and anything the page reported.
-                history.push(format!(
-                    "{index}: {action:?} ({reason}) -> {}",
-                    if outcome.ok { "ok" } else { "failed" }
-                ));
+                history.push(match &outcome.error {
+                    None if outcome.ok => format!("{index}: {action:?} ({reason}) -> ok"),
+                    error => format!(
+                        "{index}: {action:?} ({reason}) -> failed: {}",
+                        error.as_deref().unwrap_or("unknown error")
+                    ),
+                });
                 steps.push(StepRecord {
                     index,
                     url: obs.url,
@@ -129,6 +192,7 @@ pub async fn run_goal(
         verdict: Verdict::Blocked,
         reason: format!("step budget of {max_steps} spent before the goal finished"),
         steps,
+        findings,
     })
 }
 
@@ -137,8 +201,16 @@ pub(crate) mod tests {
     use super::*;
     use async_trait::async_trait;
     use std::sync::Mutex;
-    use testarena_ai::{Action, ScriptedProvider};
+    use testarena_ai::ScriptedProvider;
     use testarena_driver::{LaunchOptions, Observation};
+
+    pub(crate) fn env<'a>(max_steps: u32, secrets: &'a Secrets, scope: &'a Scope) -> GoalEnv<'a> {
+        GoalEnv {
+            max_steps,
+            secrets,
+            scope,
+        }
+    }
 
     /// A fake browser that records what it is asked to do.
     #[derive(Default)]
@@ -151,6 +223,8 @@ pub(crate) mod tests {
         pub launch_barrier: Option<tokio::sync::Barrier>,
         /// Text the page shows; defaults to one "Sign up" button.
         pub page_text: Mutex<Option<String>>,
+        /// Events the next observation reports.
+        pub pending_events: Mutex<Vec<PageEvent>>,
     }
 
     #[async_trait]
@@ -178,10 +252,12 @@ pub(crate) mod tests {
                 .unwrap()
                 .clone()
                 .unwrap_or_else(|| "- button \"Sign up\" [ref=e1]".into());
+            let events = std::mem::take(&mut *self.pending_events.lock().unwrap());
             Ok(Observation {
                 url: "http://localhost/".into(),
                 title: "Home".into(),
                 snapshot,
+                events,
                 ..Default::default()
             })
         }
@@ -224,8 +300,7 @@ pub(crate) mod tests {
             &model,
             &session,
             "Open sign-up",
-            10,
-            &Secrets::default(),
+            env(10, &Secrets::default(), &Scope::default()),
         )
         .await
         .unwrap();
@@ -249,8 +324,7 @@ pub(crate) mod tests {
             &model,
             &session,
             "Never ends",
-            3,
-            &Secrets::default(),
+            env(3, &Secrets::default(), &Scope::default()),
         )
         .await
         .unwrap();
@@ -305,9 +379,15 @@ pub(crate) mod tests {
         };
         let secrets = Secrets::new([("PASSWORD".to_string(), "hunter22".to_string())]);
         let session = SessionId("fake-1".into());
-        let result = run_goal(&driver, &model, &session, "Log in", 10, &secrets)
-            .await
-            .unwrap();
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Log in",
+            env(10, &secrets, &Scope::default()),
+        )
+        .await
+        .unwrap();
 
         // The page got the real value, once; the invented secret never reached it.
         let actions = driver.actions.lock().unwrap();
@@ -332,5 +412,69 @@ pub(crate) mod tests {
             .contains("unknown secret {{INVENTED}}"));
         let record = serde_json::to_string(&result).unwrap();
         assert!(!record.contains("hunter22"));
+    }
+
+    #[tokio::test]
+    async fn navigation_outside_scope_is_refused_and_reported() {
+        let driver = FakeDriver::default();
+        driver.pending_events.lock().unwrap().push(PageEvent {
+            kind: "blocked".into(),
+            message: "https://ads.example/".into(),
+        });
+        let navigate = |url: &str| AgentDecision::Act {
+            action: Action::Navigate { url: url.into() },
+            reason: "go".into(),
+        };
+        let model = RecordingProvider {
+            inner: ScriptedProvider::new([
+                navigate("https://evil.example/"),
+                navigate("/pricing"),
+                AgentDecision::Finish {
+                    verdict: Verdict::Pass,
+                    reason: "done".into(),
+                },
+            ]),
+            seen: Mutex::default(),
+        };
+        let scope = Scope::new(["http://localhost/".to_string()]);
+        let session = SessionId("fake-1".into());
+        let result = run_goal(
+            &driver,
+            &model,
+            &session,
+            "Browse",
+            env(10, &Secrets::default(), &scope),
+        )
+        .await
+        .unwrap();
+
+        // Only the in-scope, resolved navigation reached the browser.
+        assert_eq!(
+            driver.actions.lock().unwrap().as_slice(),
+            [Action::Navigate {
+                url: "http://localhost/pricing".into()
+            }]
+        );
+        assert!(!result.steps[0].ok);
+        let kinds: Vec<_> = result.findings.iter().map(|f| (f.kind, f.step)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (FindingKind::BlockedNavigation, 0),
+                (FindingKind::BlockedNavigation, 0)
+            ]
+        );
+        assert!(result.findings[0].message.contains("ads.example"));
+        assert!(result.findings[1].message.contains("evil.example"));
+        // The model is told about both.
+        let seen = model.seen.lock().unwrap();
+        assert!(
+            seen[0].contains("tried to go to https://ads.example/"),
+            "{seen:?}"
+        );
+        assert!(
+            seen[1].contains("failed: navigation to https://evil.example/ blocked"),
+            "{seen:?}"
+        );
     }
 }

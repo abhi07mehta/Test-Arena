@@ -7,6 +7,7 @@
 import { createInterface } from "node:readline";
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { MAX_SNAPSHOT_CHARS, parseRef, truncateSnapshot } from "./refs.js";
+import { isAllowedNavigation } from "./scope.js";
 
 type Engine = "chromium" | "firefox" | "webkit";
 
@@ -53,6 +54,25 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     page.on("requestfailed", (r) =>
       events.push({ kind: "requestfailed", message: `${r.method()} ${r.url()} ${r.failure()?.errorText ?? ""}` }),
     );
+    // Scope guard: main-frame navigations outside the allowed origins are
+    // dropped and reported. Requests for scripts, images, fonts etc. on other
+    // origins still load.
+    const allowedOrigins: string[] = Array.isArray(p.allowedOrigins) ? p.allowedOrigins : [];
+    if (allowedOrigins.length > 0) {
+      await page.route("**/*", (route, request) => {
+        if (
+          request.isNavigationRequest() &&
+          request.frame() === page.mainFrame() &&
+          !isAllowedNavigation(request.url(), allowedOrigins)
+        ) {
+          events.push({ kind: "blocked", message: request.url() });
+          // A 204 response makes the browser drop the navigation and stay on
+          // the current page; aborting would show an error page instead.
+          return route.fulfill({ status: 204 });
+        }
+        return route.fallback();
+      });
+    }
     const sessionId = `${p.engine}-${nextSession++}`;
     sessions.set(sessionId, { browser, page, events });
     return { sessionId };

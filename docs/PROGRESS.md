@@ -19,7 +19,7 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 - [x] Wire the agent loop into `test-arena run`: provider from the plan's `model`, API key from env var, one goal after another
 - [x] Run every browser in parallel (one tokio task per engine) and print a per-goal, per-browser summary
 - [x] Secrets: `test-arena secret set NAME` stores in OS keychain (`keyring`); `{{NAME}}` placeholders filled by the driver; masked in logs and prompts
-- [ ] Origin allow-list: block navigation outside the plan's origins and record it as a finding
+- [x] Origin allow-list: block navigation outside the plan's origins and record it as a finding
 - [ ] Evidence: screenshot per step, console/network events, saved under a run folder
 - [ ] Run report: `report.json` + self-contained `report.html`
 - [ ] Exploration mode (`mode: explore` with a step budget) that reports anything broken
@@ -51,3 +51,4 @@ Work top to bottom. Phase gates are defined in [PRD.md](PRD.md#roadmap).
 | 2026-12-15 | Wire the agent loop | [#5](https://github.com/abhi07mehta/Test-Arena/pull/5) |
 | 2026-12-15 | Run every browser in parallel | [#6](https://github.com/abhi07mehta/Test-Arena/pull/6) |
 | 2026-12-15 | Secrets | [#7](https://github.com/abhi07mehta/Test-Arena/pull/7) |
+| 2026-12-15 | Origin allow-list | [#8](https://github.com/abhi07mehta/Test-Arena/pull/8) |
