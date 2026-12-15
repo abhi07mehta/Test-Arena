@@ -307,17 +307,8 @@ async fn run(args: RunArgs) -> Result<()> {
         engines.join(", "),
         viewport.unwrap_or(plan.viewport)
     );
-    if let Some(price) = plan.price_for(model_name) {
-        let estimate = plan.estimated_max_cost(price);
-        if estimate > 0.0 {
-            let cap = cost_limit
-                .map(|l| format!("; the run stops at ${:.2}", l.max_usd))
-                .unwrap_or_default();
-            println!(
-                "Up to {} model calls, roughly ${estimate:.2} at most{cap}",
-                plan.max_model_calls()
-            );
-        }
+    if let Some(line) = estimate_line(&plan, plan.price_for(model_name)) {
+        println!("{line}");
     }
     let model: Arc<dyn testarena_ai::ModelProvider> = Arc::from(model);
     let results = run_plan(
@@ -377,6 +368,25 @@ async fn run(args: RunArgs) -> Result<()> {
     }
     println!("all goals passed in {} browser(s)", results.len());
     Ok(())
+}
+
+/// What the run may cost, said before it starts; `None` for free models.
+fn estimate_line(plan: &Plan, price: Option<testarena_ai::Price>) -> Option<String> {
+    let calls = plan.max_model_calls();
+    let cap = plan
+        .budget
+        .max_cost_usd
+        .map(|max| format!("; it stops at ${max:.2}"))
+        .unwrap_or_else(|| "; set budget.max_cost_usd for a hard limit".into());
+    match price.map(|p| plan.estimated_max_cost(p)) {
+        Some(e) if e > 0.0 => Some(format!(
+            "Up to {calls} model calls, about ${e:.2} if every step is used{cap}"
+        )),
+        Some(_) => None,
+        None => Some(format!(
+            "Up to {calls} model calls; cost unknown for this model{cap}"
+        )),
+    }
 }
 
 fn verdict_label(v: testarena_ai::Verdict) -> &'static str {
@@ -570,5 +580,27 @@ mod tests {
             s.contains("chromium error: could not launch chromium"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn estimate_lines() {
+        let mut plan = Plan::from_yaml(
+            "name: t\nbase_url: http://x/\nbudget: { max_steps: 10 }\ngoals: [g]\n",
+        )
+        .unwrap();
+        let price = testarena_ai::Price {
+            input_per_mtok: 2.0,
+            output_per_mtok: 10.0,
+        };
+        assert_eq!(
+            estimate_line(&plan, Some(price)).unwrap(),
+            "Up to 10 model calls, about $0.40 if every step is used; set budget.max_cost_usd for a hard limit"
+        );
+        plan.budget.max_cost_usd = Some(0.25);
+        assert!(estimate_line(&plan, Some(price))
+            .unwrap()
+            .ends_with("; it stops at $0.25"));
+        assert_eq!(estimate_line(&plan, Some(testarena_ai::Price::FREE)), None);
+        assert!(estimate_line(&plan, None).unwrap().contains("cost unknown"));
     }
 }

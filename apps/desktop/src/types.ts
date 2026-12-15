@@ -14,7 +14,7 @@ export interface Plan {
   secrets: string[];
   goals: string[];
   max_model_calls: number;
-  /** Rough upper estimate in US dollars; null when the model has no known price. */
+  /** Rough estimate in US dollars if every step is used; null when the model has no known price. */
   estimated_max_cost_usd: number | null;
 }
 

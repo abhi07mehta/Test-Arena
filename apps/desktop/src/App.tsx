@@ -270,10 +270,11 @@ function changesLabel(c: NonNullable<RunOutcome["report"]["changes"]>): string {
   return n === 0 ? "no changes since the last run" : `${n} change(s) since the last run`;
 }
 
-/** "up to about $0.52 (stops at $0.50)", or "unknown". */
+/** "about $0.80 if every step is used (stops at $0.50)", "free (…)" or "unknown". */
 function planCostLabel(plan: Plan): string {
   const cap = plan.budget.max_cost_usd;
   const stop = cap === null ? "" : ` (stops at $${cap.toFixed(2)})`;
   if (plan.estimated_max_cost_usd === null) return `unknown${stop}`;
-  return `up to about $${plan.estimated_max_cost_usd.toFixed(2)}${stop}`;
+  if (plan.estimated_max_cost_usd === 0) return "free (local or scripted model)";
+  return `about $${plan.estimated_max_cost_usd.toFixed(2)} if every step is used${stop}`;
 }

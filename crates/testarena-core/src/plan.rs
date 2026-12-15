@@ -281,14 +281,14 @@ impl Plan {
         u64::from(self.budget.max_steps) * self.browsers.len() as u64
     }
 
-    /// A rough upper estimate of the run's model cost before it starts,
-    /// assuming every step sees a full-size page snapshot (about 8,000
-    /// prompt tokens) and the model writes about 1,000 tokens, thinking
-    /// included. Real runs usually cost less; `budget.max_cost_usd` is the
+    /// A rough estimate of the run's model cost before it starts, if every
+    /// step is used and each sees a full-size page (about 10,000 prompt
+    /// tokens) and gets about 2,000 tokens back, thinking included. Busy
+    /// pages and long thinking can cost more; `budget.max_cost_usd` is the
     /// hard limit.
     pub fn estimated_max_cost(&self, price: Price) -> f64 {
-        const INPUT_PER_CALL: u64 = 8_000;
-        const OUTPUT_PER_CALL: u64 = 1_000;
+        const INPUT_PER_CALL: u64 = 10_000;
+        const OUTPUT_PER_CALL: u64 = 2_000;
         let calls = self.max_model_calls();
         price.cost(Usage {
             calls,
@@ -334,12 +334,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.max_model_calls(), 20);
-        // 20 calls x (8k in at $2/M + 1k out at $10/M) = 20 x $0.026 = $0.52
+        // 20 calls x (10k in at $2/M + 2k out at $10/M) = 20 x $0.04 = $0.80
         let price = Price {
             input_per_mtok: 2.0,
             output_per_mtok: 10.0,
         };
-        assert!((plan.estimated_max_cost(price) - 0.52).abs() < 1e-9);
+        assert!((plan.estimated_max_cost(price) - 0.80).abs() < 1e-9);
     }
 
     #[test]

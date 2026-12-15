@@ -201,29 +201,35 @@ const methods: Record<string, (p: any) => Promise<unknown>> = {
     const s = session(p.sessionId);
     sessions.delete(String(p.sessionId));
     let trace: string | null = null;
-    if (typeof p.tracePath === "string") {
-      try {
-        await s.page.context().tracing.stop({ path: p.tracePath });
-        trace = p.tracePath;
-      } catch (e) {
-        console.error(`saving the trace failed: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-    const video = s.page.video();
-    await s.page.context().close(); // finishes the video file
     let videoPath: string | null = null;
-    if (video) {
-      try {
-        const raw = await video.path();
-        // Playwright names videos randomly; give it a stable name.
-        videoPath = join(dirname(raw), "video.webm");
-        await rename(raw, videoPath);
-      } catch (e) {
-        console.error(`saving the video failed: ${e instanceof Error ? e.message : String(e)}`);
-        videoPath = null;
+    // Evidence is best effort; the browser process is closed whatever fails.
+    try {
+      if (typeof p.tracePath === "string") {
+        try {
+          await s.page.context().tracing.stop({ path: p.tracePath });
+          trace = p.tracePath;
+        } catch (e) {
+          console.error(`saving the trace failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
+      const video = s.page.video();
+      await s.page.context().close(); // finishes the video file
+      if (video) {
+        try {
+          const raw = await video.path();
+          // Playwright names videos randomly; give it a stable name.
+          videoPath = join(dirname(raw), "video.webm");
+          await rename(raw, videoPath);
+        } catch (e) {
+          console.error(`saving the video failed: ${e instanceof Error ? e.message : String(e)}`);
+          videoPath = null;
+        }
+      }
+    } catch (e) {
+      console.error(`closing the page failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      await s.browser.close().catch(() => {});
     }
-    await s.browser.close();
     return { trace, video: videoPath };
   },
 };

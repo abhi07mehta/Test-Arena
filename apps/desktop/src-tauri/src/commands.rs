@@ -24,7 +24,8 @@ pub struct PlanInfo {
     #[serde(flatten)]
     pub plan: Plan,
     pub max_model_calls: u64,
-    /// Rough upper estimate in US dollars; `None` when the model has no known price.
+    /// Rough estimate in US dollars if every step is used; `None` when the
+    /// model has no known price.
     pub estimated_max_cost_usd: Option<f64>,
 }
 
