@@ -18,7 +18,7 @@ use testarena_ai::{Action, AgentDecision, Price, Severity, Usage, Verdict};
 pub const REPORT_VERSION: u32 = 1;
 
 /// Everything a run produced, as written to `report.json`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct RunReport {
     pub version: u32,
     pub plan: String,
@@ -31,8 +31,10 @@ pub struct RunReport {
     pub goals: Vec<String>,
     pub browsers: Vec<BrowserResult>,
     /// Model calls and tokens for the whole run.
+    #[serde(default)]
     pub usage: Usage,
     /// Estimated cost in US dollars; `None` when the model has no known price.
+    #[serde(default)]
     pub cost_usd: Option<f64>,
 }
 
@@ -99,6 +101,12 @@ impl RunReport {
             usage: Usage::default(),
             cost_usd: None,
         }
+    }
+
+    /// Read a `report.json` written by [`RunReport::write`].
+    pub fn read(path: &Path) -> std::io::Result<RunReport> {
+        let text = std::fs::read_to_string(path)?;
+        serde_json::from_str(&text).map_err(std::io::Error::other)
     }
 
     /// Write `report.json` and `report.html` into `run_dir`, the folder the
@@ -568,6 +576,7 @@ mod tests {
             ok: true,
             error: None,
             events: vec![],
+            locator: None,
         }
     }
 

@@ -20,6 +20,20 @@ pub enum Engine {
     Webkit,
 }
 
+impl std::str::FromStr for Engine {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "chromium" => Ok(Engine::Chromium),
+            "firefox" => Ok(Engine::Firefox),
+            "webkit" => Ok(Engine::Webkit),
+            other => Err(format!(
+                "unknown browser `{other}` (chromium, firefox or webkit)"
+            )),
+        }
+    }
+}
+
 impl std::fmt::Display for Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.pad(match self {
@@ -149,6 +163,10 @@ pub struct ActionOutcome {
     pub ok: bool,
     #[serde(default)]
     pub error: Option<String>,
+    /// Playwright code that finds the acted-on element without snapshot
+    /// refs, e.g. `page.getByRole('button', { name: 'Buy', exact: true })`.
+    #[serde(default)]
+    pub locator: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

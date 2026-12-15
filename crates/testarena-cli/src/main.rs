@@ -53,7 +53,6 @@ enum Command {
         /// Folder for run evidence (screenshots); each run gets a timestamped sub-folder.
         #[arg(long, default_value = "test-arena-runs")]
         out: PathBuf,
-        /// Path to the built sidecar entry point.
         /// Path to the built sidecar entry point. By default `driver/dist/index.js`
         /// is looked up from the working directory and from this executable's folder
         /// (or set TESTARENA_DRIVER).
@@ -62,6 +61,20 @@ enum Command {
         /// Node executable to run the sidecar with.
         #[arg(long, default_value = "node")]
         node: String,
+    },
+    /// Turn a passing run into a Playwright test (`*.spec.ts`).
+    ///
+    /// Uses the element locators recorded during the run. Secrets become
+    /// `process.env.NAME` reads.
+    Export {
+        /// The run folder (with `report.json`) or the report file itself.
+        run: PathBuf,
+        /// Browser whose steps to export; by default the first that passed.
+        #[arg(long)]
+        browser: Option<testarena_driver::Engine>,
+        /// Where to write the test; by default `<run folder>/<browser>.spec.ts`.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
     },
     /// Manage secrets (test-account passwords and the like) in the OS keychain.
     ///
@@ -125,9 +138,56 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        Command::Export { run, browser, out } => export(&run, browser, out),
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
     }
+}
+
+fn export(
+    run: &Path,
+    browser: Option<testarena_driver::Engine>,
+    out: Option<PathBuf>,
+) -> Result<()> {
+    let (dir, report_path) = if run.is_dir() {
+        (run.to_path_buf(), run.join("report.json"))
+    } else {
+        (
+            run.parent().unwrap_or(Path::new(".")).to_path_buf(),
+            run.to_path_buf(),
+        )
+    };
+    let report = RunReport::read(&report_path)
+        .with_context(|| format!("reading {}", report_path.display()))?;
+    let engine = match browser {
+        Some(e) => e,
+        None => report
+            .browsers
+            .iter()
+            .find(|b| b.passed())
+            .map(|b| b.engine)
+            .context(
+                "no browser passed every goal in this run; only passing runs can be exported",
+            )?,
+    };
+    let test =
+        testarena_core::export::playwright_test(&report, engine).map_err(anyhow::Error::msg)?;
+    let out = out.unwrap_or_else(|| dir.join(format!("{engine}.spec.ts")));
+    std::fs::write(&out, &test.code).with_context(|| format!("writing {}", out.display()))?;
+    println!("wrote {}", out.display());
+    if !test.env.is_empty() {
+        println!(
+            "set these environment variables before running it: {}",
+            test.env.join(", ")
+        );
+    }
+    if test.unresolved > 0 {
+        println!(
+            "{} step(s) need a locator written by hand (marked TODO)",
+            test.unresolved
+        );
+    }
+    Ok(())
 }
 
 fn secret(command: SecretCommand) -> Result<()> {

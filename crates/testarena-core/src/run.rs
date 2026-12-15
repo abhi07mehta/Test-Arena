@@ -31,9 +31,10 @@ impl Default for RunOptions {
 }
 
 /// Everything that happened in one browser.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct BrowserResult {
     pub engine: Engine,
+    #[serde(default = "desktop")]
     pub viewport: Viewport,
     /// One entry per plan goal, in plan order.
     pub goals: Vec<GoalResult>,
@@ -51,6 +52,10 @@ impl BrowserResult {
     pub fn steps(&self) -> usize {
         self.goals.iter().map(|g| g.steps.len()).sum()
     }
+}
+
+fn desktop() -> Viewport {
+    Viewport::DESKTOP
 }
 
 /// Run every goal of `plan`, in order, in one `engine` session.

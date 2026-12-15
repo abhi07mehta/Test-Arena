@@ -54,9 +54,11 @@ for (const engine of engines) {
       const greet = refOf(obs.snapshot, /button "Greet"/);
 
       let out = await call("page.act", { sessionId, action: { type: "fill", element: email, value: "Ada" } });
-      assert.deepEqual(out, { ok: true, error: null });
+      assert.deepEqual(out, { ok: true, error: null, locator: "page.getByRole('textbox', { name: 'Email', exact: true })" });
       out = await call("page.act", { sessionId, action: { type: "click", element: `[ref=${greet}]` } });
-      assert.deepEqual(out, { ok: true, error: null });
+      assert.deepEqual(out, { ok: true, error: null, locator: "page.getByRole('button', { name: 'Greet', exact: true })" });
+      out = await call("page.act", { sessionId, action: { type: "press", key: "Tab" } });
+      assert.deepEqual(out, { ok: true, error: null, locator: null });
 
       obs = await call("page.observe", { sessionId });
       assert.match(obs.snapshot, /Hello Ada/);

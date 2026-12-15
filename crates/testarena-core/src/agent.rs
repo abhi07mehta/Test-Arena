@@ -3,7 +3,7 @@
 use crate::plan::CostLimit;
 use crate::scope::Scope;
 use crate::secrets::Secrets;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
@@ -13,7 +13,7 @@ use testarena_driver::{
 };
 
 /// One completed step of the loop.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepRecord {
     pub index: u32,
     pub url: String,
@@ -25,11 +25,14 @@ pub struct StepRecord {
     pub ok: bool,
     pub error: Option<String>,
     pub events: Vec<PageEvent>,
+    /// Stable locator of the element acted on, for test export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<String>,
 }
 
 /// Something worth a tester's attention that the run itself detected, apart
 /// from the model's verdict.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub kind: FindingKind,
     /// Index of the step during which it was detected.
@@ -40,7 +43,7 @@ pub struct Finding {
     pub severity: Option<Severity>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     /// A bug the model reported.
@@ -89,7 +92,7 @@ impl Findings {
 }
 
 /// Result of testing one goal in one browser session.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GoalResult {
     pub goal: String,
     pub verdict: Verdict,
@@ -301,6 +304,7 @@ pub async fn run_goal(
                     ok: true,
                     error: None,
                     events: obs.events,
+                    locator: None,
                 });
                 let (verdict, reason) = if explore && findings.issues() > 0 {
                     (
@@ -332,6 +336,7 @@ pub async fn run_goal(
                     ok: true,
                     error: None,
                     events: obs.events,
+                    locator: None,
                 });
             }
             AgentDecision::Act { action, reason } => {
@@ -355,6 +360,7 @@ pub async fn run_goal(
                     Err(e) => ActionOutcome {
                         ok: false,
                         error: Some(e),
+                        locator: None,
                     },
                 };
                 // Verify: record the outcome and anything the page reported.
@@ -374,6 +380,7 @@ pub async fn run_goal(
                     ok: outcome.ok,
                     error: outcome.error,
                     events: obs.events,
+                    locator: outcome.locator,
                 });
             }
         }
@@ -499,6 +506,7 @@ pub(crate) mod tests {
             Ok(ActionOutcome {
                 ok: true,
                 error: None,
+                locator: None,
             })
         }
         async fn close(&self, _: &SessionId) -> Result<(), DriverError> {

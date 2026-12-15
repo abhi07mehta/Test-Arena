@@ -3,6 +3,7 @@
 //! See `docs/ARCHITECTURE.md` for how the pieces fit together.
 
 pub mod agent;
+pub mod export;
 pub mod keychain;
 pub mod plan;
 pub mod report;
