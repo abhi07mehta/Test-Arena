@@ -75,12 +75,11 @@ stage_e2e() {
   fi
   node demo-app/server.mjs >"$port_log" 2>&1 &
   pid=$!
-  # shellcheck disable=SC2064
-  trap "kill $pid 2>/dev/null" RETURN
   for _ in $(seq 1 30); do curl -sf http://localhost:3000/ >/dev/null && break; sleep 1; done
   TESTARENA_SECRET_DEMO_PASSWORD=correct-horse \
     ./target/debug/test-arena run demo-app/plans/e2e.yaml --out "$out/runs" --browsers "$TEST_ENGINES"
   code=$?
+  kill "$pid" 2>/dev/null
   # The demo shop is full of bugs, so the run must report failures (exit 1).
   [ "$code" -eq 1 ] || { echo "expected exit code 1, got $code"; cat "$port_log"; return 1; }
   E2E_BROWSERS="$TEST_ENGINES" python3 demo-app/plans/e2e_check.py "$(ls -d "$out"/runs/*/ | tail -1)" correct-horse
