@@ -101,6 +101,34 @@ pub enum DriverError {
     Remote(String),
 }
 
+/// Find the built sidecar: `$TESTARENA_DRIVER` if set, else the first
+/// `driver/dist/index.js` in one of `roots` or their parent folders.
+///
+/// Callers pass, for example, the working directory and the executable's
+/// folder, so both a source checkout and an unpacked release work.
+pub fn locate_sidecar(roots: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("TESTARENA_DRIVER") {
+        return Some(path.into());
+    }
+    roots.iter().find_map(|root| {
+        root.ancestors()
+            .map(|dir| dir.join("driver").join("dist").join("index.js"))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
+/// The usual places to look for the sidecar: the working directory and the
+/// folder of the running executable.
+pub fn default_sidecar_roots() -> Vec<std::path::PathBuf> {
+    let mut roots: Vec<std::path::PathBuf> = std::env::current_dir().into_iter().collect();
+    roots.extend(
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)),
+    );
+    roots
+}
+
 /// Something that can drive a real browser.
 #[async_trait]
 pub trait BrowserDriver: Send + Sync {
@@ -115,4 +143,24 @@ pub trait BrowserDriver: Send + Sync {
     async fn act(&self, session: &SessionId, action: &Action)
         -> Result<ActionOutcome, DriverError>;
     async fn close(&self, session: &SessionId) -> Result<(), DriverError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_sidecar_in_a_parent_folder() {
+        let root = std::env::temp_dir().join(format!("testarena-locate-{}", std::process::id()));
+        let nested = root.join("project").join("tests");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(root.join("driver/dist")).unwrap();
+        std::fs::write(root.join("driver/dist/index.js"), "").unwrap();
+        let other = std::env::temp_dir().join("testarena-locate-none");
+        assert_eq!(
+            locate_sidecar(&[other, nested]),
+            Some(root.join("driver").join("dist").join("index.js"))
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

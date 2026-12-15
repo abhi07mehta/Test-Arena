@@ -1,4 +1,5 @@
-//! A provider that plays decisions from a JSON file: `model: scripted/<path>`.
+//! A provider that plays decisions from a JSON file: `model: scripted/<path>`,
+//! with relative paths resolved against the plan file's folder.
 //!
 //! Used for demos and CI, where the pipeline (browser, agent loop, findings,
 //! reports) must be tested without a model or an API key.
