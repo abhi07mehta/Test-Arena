@@ -1,0 +1,16 @@
+# Scripted end-to-end run of the demo shop, used by .github/workflows/e2e.yml.
+# The "model" is a script, so this needs no API key; see e2e.script.json.
+name: Demo shop e2e
+base_url: http://localhost:3000
+browsers: [chromium, firefox]
+model: scripted/demo-app/plans/e2e.script.json
+secrets: [DEMO_PASSWORD]
+budget:
+  max_steps: 40
+goals:
+  - Sign in with the demo account
+  - Search for mug
+  - Buy two coffee mugs and check the total
+  - Add the water bottle to the cart
+  - Place the order with a coupon
+  - Follow the blog link in the footer

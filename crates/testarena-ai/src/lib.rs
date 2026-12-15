@@ -8,6 +8,7 @@ pub mod anthropic;
 pub mod ollama;
 pub mod openai;
 pub mod prompt;
+pub mod scripted;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 pub use anthropic::AnthropicProvider;
 pub use ollama::OllamaProvider;
 pub use openai::OpenAiProvider;
+pub use scripted::ScriptFileProvider;
 
 /// A single browser action the agent can request. The set is deliberately
 /// small and fixed so page content can never make the agent run arbitrary code.
@@ -160,8 +162,11 @@ pub fn provider_from_spec(
             }
             Ok(Box::new(p))
         }
+        "scripted" => Ok(Box::new(ScriptFileProvider::load(std::path::Path::new(
+            model,
+        ))?)),
         other => Err(ModelError::Config(format!(
-            "unknown model provider `{other}` (supported: anthropic, openai, ollama)"
+            "unknown model provider `{other}` (supported: anthropic, openai, ollama, scripted)"
         ))),
     }
 }

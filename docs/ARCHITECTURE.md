@@ -205,7 +205,7 @@ Every pull request runs format, lint and tests on Linux, macOS and Windows; tagg
 | Workflow | Trigger | Steps |
 | --- | --- | --- |
 | `ci.yml` | Push, pull request | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, driver `npm ci && npm run build` |
-| `e2e.yml` (Phase 1) | Nightly, manual | Start demo app, run example plans with a local model, compare against expected findings |
+| `e2e.yml` | Push to main, pull request, nightly, manual | Start the demo shop, run `demo-app/plans/e2e.yaml` in Chromium and Firefox with a scripted model (`scripted/<file>`, no API key), check `report.json` against the expected verdicts and findings, upload the run folder |
 | `release.yml` (Phase 1) | Tag `v*` | Build CLI binaries and Tauri installers, attach to a GitHub Release |
 
 **Architecture decisions**

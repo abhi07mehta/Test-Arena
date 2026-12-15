@@ -1,0 +1,58 @@
+name: E2E
+
+# Runs the demo shop through the whole pipeline (sidecar, agent loop, secrets,
+# scope guard, findings, reports) with a scripted "model": no API key needed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  demo-shop:
+    name: Demo shop (scripted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the sidecar and install browsers
+        working-directory: driver
+        run: |
+          npm install
+          npm run build
+          npx playwright install --with-deps chromium firefox
+      - run: cargo build -p testarena-cli
+      - name: Start the demo shop
+        run: |
+          node demo-app/server.mjs > demo-app.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/ > /dev/null && exit 0; sleep 1; done
+          cat demo-app.log; exit 1
+      - name: Run the scripted plan
+        env:
+          TESTARENA_SECRET_DEMO_PASSWORD: correct-horse
+        run: |
+          set +e
+          ./target/debug/test-arena run demo-app/plans/e2e.yaml --out e2e-runs
+          code=$?
+          # The demo shop is full of bugs, so the run must report failures (exit 1).
+          test "$code" -eq 1 || { echo "expected exit code 1, got $code"; exit 1; }
+      - name: Check the report
+        run: python3 demo-app/plans/e2e_check.py "$(ls -d e2e-runs/* | tail -1)" correct-horse
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: |
+            e2e-runs/
+            demo-app.log
+          retention-days: 14

@@ -100,12 +100,13 @@ Each run gets a folder, `test-arena-runs/<timestamp>/` by default (`--out` to ch
 | Path | What it is |
 | --- | --- |
 | `crates/testarena-core` | Plans, agent loop, run orchestration |
-| `crates/testarena-ai` | `ModelProvider` trait and providers |
+| `crates/testarena-ai` | `ModelProvider` trait and providers (Anthropic, OpenAI-compatible, Ollama, scripted) |
 | `crates/testarena-driver` | `BrowserDriver` trait and sidecar JSON-RPC client |
 | `crates/testarena-cli` | The `test-arena` command |
 | `driver/` | Playwright sidecar (TypeScript) |
 | `apps/desktop/` | Tauri desktop app (Phase 1) |
 | `examples/plans/` | Sample plans |
+| `demo-app/` | [Demo shop with ten planted bugs](demo-app/README.md), for benchmarks and the e2e workflow |
 | `docs/` | [PRD](docs/PRD.md) and [architecture](docs/ARCHITECTURE.md) |
 
 ## Contributing
