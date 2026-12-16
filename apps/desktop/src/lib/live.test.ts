@@ -22,7 +22,7 @@ describe("live run", () => {
       ok: true,
     });
     live = applyProgress(live, { type: "goal_finished", engine: "firefox", goal_index: 0, verdict: "fail", reason: "no" });
-    expect(live.lanes[0]).toMatchObject({ status: "running", goalIndex: 0, verdicts: ["fail", null] });
+    expect(live.lanes[0]).toMatchObject({ status: "running", goalIndex: null, verdicts: ["fail", null] });
     expect(completion(live)).toEqual({ done: 1, total: 2 });
 
     live = applyProgress(live, { type: "goal_finished", engine: "firefox", goal_index: 1, verdict: "pass", reason: "ok" });
@@ -56,5 +56,15 @@ describe("live run", () => {
     }
     expect(live.lanes[0].steps).toHaveLength(KEEP_STEPS);
     expect(live.lanes[0].steps[0].step).toBe(5);
+  });
+  it("clears the current goal when it finishes and ignores unknown goals", () => {
+    let live = startLive(["chromium"], ["a", "b"], 0);
+    live = applyProgress(live, { type: "goal_started", engine: "chromium", goal_index: 0, goal: "a" });
+    expect(live.lanes[0].goalIndex).toBe(0);
+    live = applyProgress(live, { type: "goal_finished", engine: "chromium", goal_index: 0, verdict: "pass", reason: "ok" });
+    expect(live.lanes[0].goalIndex).toBeNull();
+    live = applyProgress(live, { type: "goal_finished", engine: "chromium", goal_index: 7, verdict: "fail", reason: "?" });
+    expect(live.lanes[0].verdicts).toHaveLength(2);
+    expect(completion(live)).toEqual({ done: 1, total: 2 });
   });
 });

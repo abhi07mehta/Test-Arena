@@ -16,6 +16,13 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # @types/node follows the Node version we support (engines: >=20), not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # TypeScript majors change the compiler; upgrade by hand with a full gate run.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

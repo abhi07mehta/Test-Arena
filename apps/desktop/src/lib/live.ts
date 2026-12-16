@@ -77,11 +77,14 @@ export function applyProgress(live: LiveRun, p: Progress): LiveRun {
         return { ...lane, goalIndex: p.goal_index, steps: [...lane.steps, step].slice(-KEEP_STEPS) };
       }
       case "goal_finished": {
+        // Not a goal of this plan: ignore rather than grow the arrays past the total.
+        if (p.goal_index < 0 || p.goal_index >= live.goals.length) return lane;
         const verdicts = [...lane.verdicts];
         const reasons = [...lane.reasons];
         verdicts[p.goal_index] = p.verdict;
         reasons[p.goal_index] = p.reason;
-        return { ...lane, verdicts, reasons };
+        // Nothing is in progress until the next goal starts (blocked goals never do).
+        return { ...lane, verdicts, reasons, goalIndex: null };
       }
       case "browser_finished":
         return { ...lane, status: p.error ? ("error" as const) : ("done" as const), error: p.error, goalIndex: null };

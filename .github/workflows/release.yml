@@ -36,7 +36,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         run: |
           crate="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -72,13 +72,13 @@ jobs:
       HAS_APPLE: ${{ secrets.APPLE_CERTIFICATE != '' }}
       HAS_WINDOWS: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Build the CLI
@@ -149,7 +149,7 @@ jobs:
           grep -qE 'driver[/\\]dist[/\\]index\.js' doctor.txt
           ./test-arena init plan.yaml
           ./test-arena validate plan.yaml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.name }}
           path: |
@@ -170,7 +170,7 @@ jobs:
           - { name: macos-universal, os: macos-15-intel, args: "--target universal-apple-darwin" }
           - { name: windows-x64, os: windows-latest, args: "" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Tauri system libraries
         if: runner.os == 'Linux'
         run: |
@@ -183,7 +183,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
           key: desktop-${{ matrix.name }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Build the sidecar (bundled into the app)
@@ -216,7 +216,7 @@ jobs:
             -exec cp {} installers/ \;
           ls -la installers
           test -n "$(ls installers)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
           path: installers/*
@@ -234,8 +234,8 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: release
           merge-multiple: true
@@ -254,14 +254,14 @@ jobs:
           cat release/SHA256SUMS
       - name: Attest build provenance
         if: needs.meta.outputs.publish == 'true'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-checksums: release/SHA256SUMS
       - name: Release notes
         run: scripts/changelog-section.sh "$VERSION" > notes.md
       - name: Upload the dry run
         if: needs.meta.outputs.publish != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dry-run
           path: |
@@ -289,8 +289,8 @@ jobs:
     env:
       HAS_NPM: ${{ secrets.NPM_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org

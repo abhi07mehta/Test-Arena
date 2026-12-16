@@ -79,7 +79,7 @@ function LaneCard({ lane, goals, runDir }: { lane: Lane; goals: string[]; runDir
               ? `Goal ${lane.goalIndex + 1} of ${goals.length}`
               : lane.status === "done"
                 ? "Finished"
-                : ""}
+                : `${lane.verdicts.filter((v) => v !== null).length} of ${goals.length} done`}
         </span>
       </header>
       <div className="relative aspect-[16/10] border-b border-line bg-subtle">

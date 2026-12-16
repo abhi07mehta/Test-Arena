@@ -102,8 +102,13 @@ export function PlanScreen({
 
   const running = live !== null;
 
+  // React state updates asynchronously, so a double click (or Ctrl+Enter and a click in the same
+  // tick) could start two runs whose progress events would mix. A ref closes that window.
+  const startingRef = useRef(false);
+
   async function run() {
-    if (!plan || !settings || running) return;
+    if (!plan || !settings || running || startingRef.current) return;
+    startingRef.current = true;
     const req = toRequest(plan, settings);
     setRunError(null);
     setTab("results");
@@ -124,6 +129,7 @@ export function PlanScreen({
       unlisten.forEach((u) => u());
       setLive(null);
       onBusy(false);
+      startingRef.current = false;
     }
   }
   runRef.current = run;
