@@ -58,7 +58,7 @@ Owner request (2026-12-16): run the same goals as different kinds of users. A pl
 custom `{name, description}`); every goal runs once per browser × persona, each pair in its own browser session, and
 the report compares them.
 
-- [ ] Core: `personas` in plans, persona in the agent prompt, a lane per browser × persona, JSON/HTML report, history,
+- [x] Core: `personas` in plans, persona in the agent prompt, a lane per browser × persona, JSON/HTML report, history,
       cost estimate, CLI output, docs
 - [ ] Desktop app: persona lanes in live runs and results, persona picker in run options
 - [ ] Keyboard-only persona (needs the driver to report focus and the agent to be limited to keys)
@@ -108,3 +108,4 @@ the report compares them.
 | 2026-12-15 | Design system and desktop app redesign | [#27](https://github.com/abhi07mehta/Test-Arena/pull/27) |
 | 2026-12-15 | HTML report redesign | [#28](https://github.com/abhi07mehta/Test-Arena/pull/28) |
 | 2026-12-16 | Skill-driven audit and fixes | [#29](https://github.com/abhi07mehta/Test-Arena/pull/29) |
+| 2026-12-16 | Persona-based testing: core | [#30](https://github.com/abhi07mehta/Test-Arena/pull/30) |
