@@ -101,8 +101,16 @@ fn kind_label(k: FindingKind) -> &'static str {
     }
 }
 
+/// `Chromium`, or `Chromium · Impatient user` with a persona.
+fn lane_label(b: &BrowserResult) -> String {
+    match &b.persona {
+        Some(p) => format!("{} · {}", engine_label(b.engine), p.name),
+        None => engine_label(b.engine).to_string(),
+    }
+}
+
 fn goal_id(b: &BrowserResult, i: usize) -> String {
-    format!("{}-goal-{}", b.engine, i + 1)
+    format!("{}-goal-{}", b.lane_id(), i + 1)
 }
 
 /// `2026-01-01T10:00:00Z` -> `2026-01-01 10:00:00 UTC`.
@@ -180,12 +188,28 @@ impl RunReport {
                 total - passed
             )))
         };
-        let browsers = self
-            .browsers
-            .iter()
-            .map(|b| engine_label(b.engine))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let mut engines: Vec<&str> = Vec::new();
+        let mut personas: Vec<&str> = Vec::new();
+        for b in &self.browsers {
+            let e = engine_label(b.engine);
+            if !engines.contains(&e) {
+                engines.push(e);
+            }
+            if let Some(p) = &b.persona {
+                if !personas.contains(&p.name.as_str()) {
+                    personas.push(&p.name);
+                }
+            }
+        }
+        let browsers = engines.join(", ");
+        let persona_stat = if personas.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n<div><dt>Personas</dt><dd>{}</dd></div>",
+                esc(&personas.join(", "))
+            )
+        };
         let _ = write!(
             h,
             r#"<!doctype html>
@@ -207,7 +231,7 @@ impl RunReport {
 <dl class="stats">
 <div><dt>Started</dt><dd>{started}</dd></div>
 <div><dt>Duration</dt><dd>{duration}</dd></div>
-<div><dt>Browsers</dt><dd>{browsers}</dd></div>
+<div><dt>Browsers</dt><dd>{browsers}</dd></div>{persona_stat}
 <div><dt>Viewport</dt><dd>{viewport}</dd></div>
 <div><dt>Model</dt><dd>{model}</dd></div>
 <div><dt>Model use</dt><dd>{usage}</dd></div>
@@ -230,11 +254,12 @@ impl RunReport {
             let _ = writeln!(
                 h,
                 "<p class=\"banner error\" role=\"alert\"><strong>{} could not finish.</strong> {}</p>",
-                engine_label(b.engine),
+                esc(&lane_label(b)),
                 esc(b.error.as_deref().unwrap_or_default())
             );
         }
         self.changes_section(&mut h);
+        self.personas_section(&mut h);
         self.summary_table(&mut h);
         self.findings_section(&mut h);
         self.accessibility_section(&mut h);
@@ -250,7 +275,19 @@ impl RunReport {
     fn summary_table(&self, h: &mut String) {
         h.push_str("<section class=\"panel\" aria-labelledby=\"summary\">\n<header><h2 id=\"summary\">Goals</h2><p>Each result links to its steps and screenshots.</p></header>\n<div class=\"scroll\"><table class=\"grid\">\n<thead><tr><th scope=\"col\">Goal</th>");
         for b in &self.browsers {
-            let _ = write!(h, "<th scope=\"col\">{}</th>", engine_label(b.engine));
+            match &b.persona {
+                Some(p) => {
+                    let _ = write!(
+                        h,
+                        "<th scope=\"col\">{}<span class=\"persona\">{}</span></th>",
+                        engine_label(b.engine),
+                        esc(&p.name)
+                    );
+                }
+                None => {
+                    let _ = write!(h, "<th scope=\"col\">{}</th>", engine_label(b.engine));
+                }
+            }
         }
         h.push_str("</tr></thead>\n<tbody>\n");
         for (i, goal) in self.goals.iter().enumerate() {
@@ -265,7 +302,7 @@ impl RunReport {
                     let _ = write!(
                         h,
                         "<span class=\"why\"><span class=\"faint\">{}:</span> {}</span>",
-                        engine_label(b.engine),
+                        esc(&lane_label(b)),
                         esc(&g.reason)
                     );
                 }
@@ -279,7 +316,7 @@ impl RunReport {
                             "<td><a href=\"#{id}\" aria-label=\"{goal} in {engine}: {word}\">{pill}</a> <span class=\"faint\">{steps} step{s}</span></td>",
                             id = goal_id(b, i),
                             goal = esc(goal),
-                            engine = engine_label(b.engine),
+                            engine = esc(&lane_label(b)),
                             word = Status::from(g.verdict).word(),
                             pill = Status::from(g.verdict).pill(None),
                             steps = g.steps.len(),
@@ -294,6 +331,29 @@ impl RunReport {
             h.push_str("</tr>\n");
         }
         h.push_str("</tbody>\n</table></div>\n</section>\n");
+    }
+
+    /// Who the agent played, when the plan had personas.
+    fn personas_section(&self, h: &mut String) {
+        let mut seen: Vec<&crate::Persona> = Vec::new();
+        for p in self.browsers.iter().filter_map(|b| b.persona.as_ref()) {
+            if !seen.iter().any(|s| s.id == p.id) {
+                seen.push(p);
+            }
+        }
+        if seen.is_empty() {
+            return;
+        }
+        h.push_str("<section class=\"panel\" aria-labelledby=\"personas\">\n<header><h2 id=\"personas\">Personas</h2><p>Every goal ran once per browser and persona, each in a fresh browser session.</p></header>\n<dl class=\"rows personas\">\n");
+        for p in seen {
+            let _ = writeln!(
+                h,
+                "<div><dt>{}</dt><dd>{}</dd></div>",
+                esc(&p.name),
+                esc(&p.description)
+            );
+        }
+        h.push_str("</dl>\n</section>\n");
     }
 
     fn changes_section(&self, h: &mut String) {
@@ -328,13 +388,18 @@ impl RunReport {
                 Some(s) => format!("<span class=\"sev {0}\">{0}</span>", severity_label(s)),
                 None => format!("<span class=\"tag\">{}</span>", kind_label(r.kind)),
             };
-            let mut engines: Vec<Engine> = r.seen.iter().map(|(b, _, _)| b.engine).collect();
-            engines.sort_by_key(|e| e.to_string());
-            engines.dedup();
-            let where_ = if self.browsers.len() > 1 && engines.len() == self.browsers.len() {
+            let mut lanes: Vec<String> = r.seen.iter().map(|(b, _, _)| b.lane_id()).collect();
+            lanes.sort();
+            lanes.dedup();
+            let where_ = if self.browsers.len() > 1 && lanes.len() == self.browsers.len() {
                 let (b, gi, step) = r.seen[0];
+                let all = if b.persona.is_some() {
+                    "All browsers and personas"
+                } else {
+                    "All browsers"
+                };
                 format!(
-                    "All browsers · <a href=\"#{}\">goal {}</a>, step {}",
+                    "{all} · <a href=\"#{}\">goal {}</a>, step {}",
                     goal_id(b, gi),
                     gi + 1,
                     step + 1
@@ -345,7 +410,7 @@ impl RunReport {
                     .map(|(b, gi, step)| {
                         format!(
                             "{} · <a href=\"#{}\">goal {}</a>, step {}",
-                            engine_label(b.engine),
+                            esc(&lane_label(b)),
                             goal_id(b, *gi),
                             gi + 1,
                             step + 1
@@ -397,9 +462,12 @@ fn browser_section(h: &mut String, b: &BrowserResult, shots: &mut Shots) {
     let _ = write!(
         h,
         "<section class=\"browser\" aria-labelledby=\"{e}\">\n<h2 id=\"{e}\">{label}</h2>\n",
-        e = b.engine,
-        label = engine_label(b.engine)
+        e = b.lane_id(),
+        label = esc(&lane_label(b))
     );
+    if let Some(p) = &b.persona {
+        let _ = writeln!(h, "<p class=\"persona-text\">{}</p>", esc(&p.description));
+    }
     if let Some(e) = &b.error {
         let _ = writeln!(h, "<p class=\"error-text\">Error: {}</p>", esc(e));
     }
@@ -585,6 +653,10 @@ table.grid { border-collapse:collapse; width:100%; }
 .grid thead th { border-top:0; background:var(--subtle); font-size:11px; font-weight:500; letter-spacing:.04em; text-transform:uppercase; color:var(--faint); padding:8px 12px; }
 .grid tbody th { font-weight:400; padding-left:16px; } .grid td { width:150px; white-space:nowrap; }
 .grid .n { display:inline-block; width:20px; color:var(--faint); font-size:12px; } .goal-name { font-weight:500; }
+.grid thead .persona { display:block; text-transform:none; letter-spacing:0; font-weight:600; color:var(--muted); }
+.persona-text { margin:-4px 0 12px; color:var(--muted); max-width:80ch; }
+dl.personas { margin:0; } dl.personas > div { display:grid; grid-template-columns:200px 1fr; gap:16px; padding:10px 16px; border-top:1px solid var(--line); }
+dl.personas > div:first-child { border-top:0; } dl.personas dt { font-weight:600; } dl.personas dd { margin:0; color:var(--muted); }
 .why { display:block; margin-left:20px; color:var(--muted); font-size:12px; }
 .grid a { text-decoration:none; }
 .pill { display:inline-flex; align-items:center; gap:6px; height:24px; padding:0 8px; border-radius:4px; font-size:12px; font-weight:500; white-space:nowrap; }
@@ -634,6 +706,7 @@ mod tests {
     fn browser(engine: Engine, message: &str) -> BrowserResult {
         BrowserResult {
             engine,
+            persona: None,
             viewport: testarena_driver::Viewport::DESKTOP,
             video: None,
             trace: None,
@@ -723,6 +796,40 @@ mod tests {
         let row = html.lines().find(|l| l.contains("Total shows $0")).unwrap();
         assert!(!row.contains("All browsers"), "{row}");
         assert!(row.contains("Chromium · <a href=\"#chromium-goal-2\">goal 2</a>"));
+    }
+
+    #[test]
+    fn persona_lanes_get_columns_anchors_and_a_personas_panel() {
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://x/\ngoals: [Pay]\npersonas:\n  - impatient\n  - name: Tricky <b>user</b>\n    description: Types \"<script>\" everywhere.\n",
+        )
+        .unwrap();
+        let lanes: Vec<BrowserResult> = plan
+            .personas
+            .iter()
+            .map(|p| BrowserResult {
+                persona: Some(p.clone()),
+                ..browser(Engine::Chromium, "Total shows $0")
+            })
+            .collect();
+        let html =
+            RunReport::new(&plan, "m", "t".into(), 1.0, lanes).to_html(Path::new("/nonexistent"));
+        assert!(html.contains(
+            "<th scope=\"col\">Chromium<span class=\"persona\">Impatient user</span></th>"
+        ));
+        assert!(html.contains("<h2 id=\"personas\">Personas</h2>"));
+        assert!(html.contains("<dt>Tricky &lt;b&gt;user&lt;/b&gt;</dt><dd>Types &quot;&lt;script&gt;&quot; everywhere.</dd>"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("<article id=\"chromium-impatient-goal-1\" class=\"goal\">"));
+        assert!(html.contains("<article id=\"chromium-tricky-b-user-b-goal-1\" class=\"goal\">"));
+        assert!(html.contains("aria-label=\"Pay in Chromium · Impatient user: Fail\""));
+        assert!(
+            html.contains("All browsers and personas · <a href=\"#chromium-impatient-goal-1\">")
+        );
+        assert!(html
+            .contains("<dt>Personas</dt><dd>Impatient user, Tricky &lt;b&gt;user&lt;/b&gt;</dd>"));
+        assert!(html.contains("<dt>Browsers</dt><dd>Chromium</dd>"));
+        assert!(html.contains("2 of 2 goal results did not pass"));
     }
 
     #[test]

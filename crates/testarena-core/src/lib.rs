@@ -6,6 +6,7 @@ pub mod agent;
 pub mod export;
 pub mod history;
 pub mod keychain;
+pub mod persona;
 pub mod plan;
 pub mod report;
 mod report_html;
@@ -15,6 +16,7 @@ pub mod scope;
 pub mod secrets;
 
 pub use agent::{run_goal, Finding, FindingKind, GoalEnv, GoalResult, StepRecord};
+pub use persona::Persona;
 pub use plan::{Budget, Checks, CostLimit, Evidence, Mode, Plan, PlanError};
 pub use report::{usage_line, RunReport};
 pub use run::{run_browser, run_plan, BrowserResult, Progress, ProgressSink, RunOptions};

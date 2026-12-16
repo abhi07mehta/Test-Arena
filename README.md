@@ -132,13 +132,36 @@ Every new page the agent visits (up to 50 per browser) is scanned with [axe-core
 
 `browsers` takes any of `chromium`, `firefox` and `webkit`, all run at the same time. WebKit is Playwright's build of Safari's engine, so it catches most Safari-only problems on every platform. Each browser's results, screenshots and findings are kept apart in the report. CI runs every change in all three.
 
+### Personas
+
+`personas` runs the same goals as different kinds of user. Every goal then runs once per browser and persona, each
+in a fresh browser session; browsers still run at the same time, and each browser plays its personas one after
+another. The report gets a column per browser and persona, a Personas section, and its own evidence folder per
+lane (`chromium-impatient/g01-s03.png`).
+
+```yaml
+personas:
+  - first-time-visitor   # finds everything through the page itself, never types URLs
+  - impatient            # acts before pages settle, double-clicks submit, retries with back links
+  - error-prone          # empty fields, typos, wrong formats, very long input, then the right values
+  - power-user           # search, direct links and keyboard keys over long click paths
+  - name: Screen-magnifier user
+    description: Zooms in, reads slowly and scrolls a lot before acting.
+```
+
+A custom persona is a `name` and a plain-English `description` (an optional `id` names its folder; by default it
+is made from the name). The persona only changes how the agent behaves: actions, scope, secrets and budgets are the
+same. Each lane gets the full `budget.max_steps`, so the worst-case cost grows with the number of personas; the
+estimate printed before a run includes them. `test-arena run --personas impatient,error-prone` tries built-in
+personas without editing the plan, and `test-arena export --persona impatient` exports a persona's steps.
+
 ### Viewports
 
 `viewport` sets the page size for every browser in the run: `desktop` (1280×800, the default), `tablet` (820×1180) or `phone` (390×844), or `WIDTHxHEIGHT` for a desktop window of any size. Tablet and phone also turn on touch events and mobile viewport handling (Firefox gets the size and touch only, as Playwright does not emulate mobile there). For a custom mobile size write `viewport: { width: 360, height: 740, mobile: true }`. `test-arena run --viewport phone` overrides the plan, so one plan can be checked at several sizes.
 
 ### Budget
 
-`budget.max_steps` caps the browser actions per browser, shared by the plan's goals. `budget.max_cost_usd` caps the estimated model spend for the whole run, across all browsers: before every model call the run checks whether one more call per browser, at the average cost so far, would reach the cap, and if so the remaining goals stop as blocked. A run can still go slightly over when a single call costs far more than the average. The run summary and report show model calls, tokens and the estimated cost.
+`budget.max_steps` caps the browser actions per browser (per browser and persona with `personas`), shared by the plan's goals. `budget.max_cost_usd` caps the estimated model spend for the whole run, across all browsers: before every model call the run checks whether one more call per browser, at the average cost so far, would reach the cap, and if so the remaining goals stop as blocked. A run can still go slightly over when a single call costs far more than the average. The run summary and report show model calls, tokens and the estimated cost.
 
 Costs are estimated from list prices built in for Anthropic models (Ollama and scripted runs cost nothing). For other models, or when prices change, give the price in US dollars per million tokens:
 

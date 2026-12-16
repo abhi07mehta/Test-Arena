@@ -193,6 +193,7 @@ mod tests {
             history: vec![],
             events: vec![],
             explore: false,
+            persona: None,
         };
         let body = serde_json::to_value(p.request_body(&ctx)).unwrap();
         assert_eq!(body["model"], "claude-test");

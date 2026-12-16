@@ -1,0 +1,22 @@
+# The same goals played by different kinds of user. Every goal runs once per
+# browser and persona, each in a fresh browser session.
+name: Sign-up by persona
+base_url: http://localhost:3000
+browsers: [chromium, firefox]
+model: anthropic/claude-sonnet-5-5
+budget:
+  max_steps: 25          # per browser and persona
+  max_cost_usd: 1.00     # for the whole run
+personas:
+  - first-time-visitor
+  - impatient
+  - error-prone
+  - name: Screen-magnifier user
+    description: >-
+      You use the site zoomed in to 300%, so you only see a small part of the
+      page at once. Read slowly, scroll a lot before acting, and report
+      controls that are hard to find or that only make sense with the whole
+      page in view.
+goals:
+  - Create an account
+  - Sign out and sign back in

@@ -134,6 +134,8 @@ pub struct GoalEnv<'a> {
     pub audited: Option<&'a Mutex<HashSet<String>>>,
     /// Called after each step, for live progress.
     pub on_step: Option<&'a (dyn Fn(&StepRecord) + Send + Sync)>,
+    /// The kind of user to play (`name: description`), or `None`.
+    pub persona: Option<&'a str>,
 }
 
 impl std::fmt::Debug for GoalEnv<'_> {
@@ -143,6 +145,7 @@ impl std::fmt::Debug for GoalEnv<'_> {
             .field("evidence_dir", &self.evidence_dir)
             .field("goal_index", &self.goal_index)
             .field("explore", &self.explore)
+            .field("persona", &self.persona)
             .field("cost_limit", &self.cost_limit)
             .field("on_step", &self.on_step.is_some())
             .finish_non_exhaustive()
@@ -213,6 +216,7 @@ pub async fn run_goal(
         cost_limit,
         audited,
         on_step: _,
+        persona,
     } = env;
     let mut steps = Vec::new();
     let mut history = Vec::new();
@@ -305,6 +309,7 @@ pub async fn run_goal(
             snapshot: obs.snapshot.clone(),
             history: history.clone(),
             explore,
+            persona: persona.map(str::to_string),
             events: obs
                 .events
                 .iter()
@@ -458,6 +463,7 @@ pub(crate) mod tests {
             cost_limit: None,
             audited: None,
             on_step: None,
+            persona: None,
         }
     }
 

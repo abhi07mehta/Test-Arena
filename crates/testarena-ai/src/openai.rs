@@ -217,6 +217,7 @@ mod tests {
             history: vec![],
             events: vec![],
             explore: false,
+            persona: None,
         }
     }
 

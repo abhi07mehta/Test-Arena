@@ -1,6 +1,7 @@
 //! Running a plan: every browser in parallel, goals in order within each.
 
 use crate::agent::{run_goal, GoalEnv, GoalResult};
+use crate::persona::{lane_id, Persona};
 use crate::plan::{Mode, Plan};
 use crate::secrets::Secrets;
 use serde::Serialize;
@@ -12,17 +13,28 @@ use testarena_driver::{BrowserDriver, Engine, LaunchOptions, Viewport};
 /// Something that happened during a run, for live progress in the app.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+///
+/// With personas, each browser runs one lane per persona, one after another;
+/// `persona` (the persona's id) says which. It is left out without personas.
 pub enum Progress {
     /// A browser was launched (or failed to launch: see `BrowserFinished`).
-    BrowserStarted { engine: Engine },
+    BrowserStarted {
+        engine: Engine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
+    },
     GoalStarted {
         engine: Engine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
         goal_index: usize,
         goal: String,
     },
     /// One agent step finished.
     Step {
         engine: Engine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
         goal_index: usize,
         step: u32,
         url: String,
@@ -35,12 +47,16 @@ pub enum Progress {
     },
     GoalFinished {
         engine: Engine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
         goal_index: usize,
         verdict: Verdict,
         reason: String,
     },
     BrowserFinished {
         engine: Engine,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
         error: Option<String>,
     },
 }
@@ -97,6 +113,9 @@ impl Default for RunOptions {
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct BrowserResult {
     pub engine: Engine,
+    /// The persona this lane played; `None` without personas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<Persona>,
     #[serde(default = "desktop")]
     pub viewport: Viewport,
     /// Recordings relative to the run folder, e.g. `chromium/video.webm`.
@@ -111,6 +130,12 @@ pub struct BrowserResult {
 }
 
 impl BrowserResult {
+    /// `chromium`, or `chromium-impatient` with a persona: the lane's evidence
+    /// folder and link prefix.
+    pub fn lane_id(&self) -> String {
+        lane_id(self.engine, self.persona.as_ref())
+    }
+
     /// True when the browser ran and every goal passed.
     pub fn passed(&self) -> bool {
         self.error.is_none() && self.goals.iter().all(|g| g.verdict == Verdict::Pass)
@@ -137,13 +162,15 @@ pub async fn run_browser(
     model: &dyn ModelProvider,
     plan: &Plan,
     engine: Engine,
+    persona: Option<&Persona>,
     opts: &RunOptions,
     secrets: &Secrets,
 ) -> BrowserResult {
-    let result = run_browser_inner(driver, model, plan, engine, opts, secrets).await;
+    let result = run_browser_inner(driver, model, plan, engine, persona, opts, secrets).await;
     if let Some(p) = &opts.progress {
         p.send(Progress::BrowserFinished {
             engine,
+            persona: persona.map(|p| p.id.clone()),
             error: result.error.clone(),
         });
     }
@@ -155,9 +182,13 @@ async fn run_browser_inner(
     model: &dyn ModelProvider,
     plan: &Plan,
     engine: Engine,
+    persona: Option<&Persona>,
     opts: &RunOptions,
     secrets: &Secrets,
 ) -> BrowserResult {
+    let persona_id = persona.map(|p| p.id.clone());
+    let persona_text = persona.map(|p| format!("{}: {}", p.name, p.description));
+    let lane = lane_id(engine, persona);
     let progress = opts.progress.as_ref();
     let send = |event: Progress| {
         if let Some(p) = progress {
@@ -167,15 +198,19 @@ async fn run_browser_inner(
     let finished = |goal_index: usize, g: &GoalResult| {
         send(Progress::GoalFinished {
             engine,
+            persona: persona_id.clone(),
             goal_index,
             verdict: g.verdict,
             reason: g.reason.clone(),
         })
     };
-    send(Progress::BrowserStarted { engine });
+    send(Progress::BrowserStarted {
+        engine,
+        persona: persona_id.clone(),
+    });
     let scope = plan.scope();
     let evidence_dir = opts.artifacts.as_ref().and_then(|root| {
-        let dir = root.join(engine.to_string());
+        let dir = root.join(&lane);
         match std::fs::create_dir_all(&dir) {
             Ok(()) => Some(dir),
             Err(e) => {
@@ -191,6 +226,7 @@ async fn run_browser_inner(
         .then(|| std::sync::Mutex::new(std::collections::HashSet::new()));
     let mut result = BrowserResult {
         engine,
+        persona: persona.cloned(),
         viewport,
         video: None,
         trace: None,
@@ -259,12 +295,14 @@ async fn run_browser_inner(
             }
             send(Progress::GoalStarted {
                 engine,
+                persona: persona_id.clone(),
                 goal_index,
                 goal: goal.clone(),
             });
             let on_step = |s: &crate::agent::StepRecord| {
                 send(Progress::Step {
                     engine,
+                    persona: persona_id.clone(),
                     goal_index,
                     step: s.index,
                     url: s.url.clone(),
@@ -289,6 +327,7 @@ async fn run_browser_inner(
                     cost_limit,
                     audited: audited.as_ref(),
                     on_step: progress.map(|_| &on_step as &(dyn Fn(&_) + Send + Sync)),
+                    persona: persona_text.as_deref(),
                 },
             )
             .await
@@ -332,7 +371,7 @@ async fn run_browser_inner(
             let rel = |p: Option<PathBuf>| {
                 p.and_then(|p| {
                     p.file_name()
-                        .map(|f| format!("{engine}/{}", f.to_string_lossy()))
+                        .map(|f| format!("{lane}/{}", f.to_string_lossy()))
                 })
             };
             result.video = rel(files.video);
@@ -343,10 +382,13 @@ async fn run_browser_inner(
     result
 }
 
-/// Run `plan` in all its browsers at once, one tokio task per engine.
+/// Run `plan` in all its browsers at once, one tokio task per engine. With
+/// personas, each browser task runs one lane per persona, one after another,
+/// each in a fresh browser session.
 ///
-/// Results come back in the plan's browser order. A task that panics is
-/// reported as a browser error rather than taking the whole run down.
+/// Results come back in the plan's browser order, then persona order. A task
+/// that panics is reported as an error in each of its lanes rather than
+/// taking the whole run down.
 pub async fn run_plan(
     driver: Arc<dyn BrowserDriver>,
     model: Arc<dyn ModelProvider>,
@@ -364,37 +406,50 @@ pub async fn run_plan(
             opts.clone(),
         );
         tasks.spawn(async move {
-            let result = run_browser(
-                driver.as_ref(),
-                model.as_ref(),
-                &plan,
-                engine,
-                &opts,
-                &secrets,
-            )
-            .await;
-            (index, result)
+            let mut lanes = Vec::new();
+            for persona in plan.persona_lanes() {
+                lanes.push(
+                    run_browser(
+                        driver.as_ref(),
+                        model.as_ref(),
+                        &plan,
+                        engine,
+                        persona,
+                        &opts,
+                        &secrets,
+                    )
+                    .await,
+                );
+            }
+            (index, lanes)
         });
     }
 
-    let mut results: Vec<Option<BrowserResult>> = vec![None; plan.browsers.len()];
+    let mut results: Vec<Option<Vec<BrowserResult>>> = vec![None; plan.browsers.len()];
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((index, result)) => results[index] = Some(result),
+            Ok((index, lanes)) => results[index] = Some(lanes),
             Err(e) => tracing::error!("browser task failed: {e}"),
         }
     }
+    let personas = plan.persona_lanes();
     results
         .into_iter()
         .zip(&plan.browsers)
-        .map(|(r, &engine)| {
-            r.unwrap_or_else(|| BrowserResult {
-                engine,
-                viewport: opts.viewport.unwrap_or(plan.viewport),
-                video: None,
-                trace: None,
-                goals: Vec::new(),
-                error: Some("the browser task crashed".into()),
+        .flat_map(|(r, &engine)| {
+            r.unwrap_or_else(|| {
+                personas
+                    .iter()
+                    .map(|persona| BrowserResult {
+                        engine,
+                        persona: persona.cloned(),
+                        viewport: opts.viewport.unwrap_or(plan.viewport),
+                        video: None,
+                        trace: None,
+                        goals: Vec::new(),
+                        error: Some("the browser task crashed".into()),
+                    })
+                    .collect()
             })
         })
         .collect()
@@ -442,6 +497,7 @@ mod tests {
             &model,
             &plan(10, &["first", "second"]),
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -479,6 +535,7 @@ mod tests {
             &model,
             &plan(2, &["first", "second"]),
             Engine::Webkit,
+            None,
             &opts,
             &Secrets::default(),
         )
@@ -543,6 +600,7 @@ mod tests {
             &model,
             &plan(5, &["g"]),
             Engine::Firefox,
+            None,
             &opts,
             &Secrets::default(),
         )
@@ -555,6 +613,7 @@ mod tests {
             &ScriptedProvider::new([finish(Verdict::Pass)]),
             &plan(5, &["g"]),
             Engine::Firefox,
+            None,
             &RunOptions {
                 trace: true,
                 ..RunOptions::default()
@@ -577,6 +636,7 @@ mod tests {
             &model,
             &p,
             Engine::Webkit,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -591,6 +651,7 @@ mod tests {
             &model,
             &p,
             Engine::Webkit,
+            None,
             &opts,
             &Secrets::default(),
         )
@@ -619,6 +680,7 @@ mod tests {
             &model,
             &p,
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -647,6 +709,7 @@ mod tests {
             &model,
             &p,
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -665,6 +728,7 @@ mod tests {
             &model,
             &plan(3, &["first", "second"]),
             Engine::Firefox,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -685,6 +749,7 @@ mod tests {
             &model,
             &plan(5, &["a", "b"]),
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -704,6 +769,7 @@ mod tests {
             &model,
             &plan(5, &["a"]),
             Engine::Webkit,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -740,6 +806,97 @@ mod tests {
         }
     }
 
+    /// Records which persona each model call was made for.
+    struct PersonaRecorder {
+        inner: ScriptedProvider,
+        seen: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ModelProvider for PersonaRecorder {
+        fn name(&self) -> &str {
+            "recorder"
+        }
+        async fn next_decision(
+            &self,
+            ctx: &testarena_ai::AgentContext,
+        ) -> Result<AgentDecision, testarena_ai::ModelError> {
+            self.seen.lock().unwrap().push(ctx.persona.clone());
+            self.inner.next_decision(ctx).await
+        }
+    }
+
+    #[tokio::test]
+    async fn every_browser_runs_every_persona_in_its_own_lane() {
+        let root = std::env::temp_dir().join(format!("ta-personas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let driver = Arc::new(FakeDriver::default());
+        let model = Arc::new(PersonaRecorder {
+            inner: ScriptedProvider::new((0..4).map(|_| finish(Verdict::Pass))),
+            seen: Default::default(),
+        });
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://localhost/\nbrowsers: [firefox, chromium]\ngoals: [a]\npersonas:\n  - impatient\n  - name: Night owl\n    description: Uses the site at 3am, half asleep.\n",
+        )
+        .unwrap();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let events = events.clone();
+            ProgressSink::new(move |e| events.lock().unwrap().push(e))
+        };
+        let opts = RunOptions {
+            artifacts: Some(root.clone()),
+            progress: Some(sink),
+            ..Default::default()
+        };
+        let results = run_plan(driver, model.clone(), Arc::new(plan), opts, Arc::default()).await;
+
+        let lanes: Vec<String> = results.iter().map(|r| r.lane_id()).collect();
+        assert_eq!(
+            lanes,
+            [
+                "firefox-impatient",
+                "firefox-night-owl",
+                "chromium-impatient",
+                "chromium-night-owl"
+            ]
+        );
+        for r in &results {
+            assert!(r.passed(), "{r:?}");
+            let shot = r.goals[0].steps[0].screenshot.as_deref().unwrap();
+            assert_eq!(shot, format!("{}/g01-s01.png", r.lane_id()));
+            assert!(root.join(r.lane_id()).is_dir());
+        }
+        // The model was told who to be, as `name: description`.
+        let seen = model.seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(
+            seen.iter()
+                .filter(|p| p.as_deref() == Some("Night owl: Uses the site at 3am, half asleep."))
+                .count(),
+            2
+        );
+        assert!(seen.iter().all(|p| p.is_some()));
+        // Progress names the persona, so the app can keep lanes apart.
+        let finished: Vec<(Engine, Option<String>)> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Progress::BrowserFinished {
+                    engine, persona, ..
+                } => Some((*engine, persona.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finished.len(), 4);
+        assert!(finished.contains(&(Engine::Chromium, Some("night-owl".into()))));
+        let json = serde_json::to_value(&results[0]).unwrap();
+        assert_eq!(json["persona"]["id"], "impatient");
+        assert!(serde_json::to_value(&events.lock().unwrap()[0]).unwrap()["persona"].is_string());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[tokio::test]
     async fn screenshots_are_saved_per_goal_and_step() {
         let root = std::env::temp_dir().join(format!("testarena-evidence-{}", std::process::id()));
@@ -755,6 +912,7 @@ mod tests {
             &model,
             &plan(10, &["a", "b"]),
             Engine::Firefox,
+            None,
             &opts,
             &Secrets::default(),
         )
@@ -788,6 +946,7 @@ mod tests {
             &model,
             &plan(10, &["a"]),
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )
@@ -812,6 +971,7 @@ mod tests {
             &model,
             &plan,
             Engine::Chromium,
+            None,
             &RunOptions::default(),
             &Secrets::default(),
         )

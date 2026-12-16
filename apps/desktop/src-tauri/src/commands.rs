@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn loads_the_example_plans() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/plans");
-        for name in ["smoke.yaml", "checkout.yaml", "explore.yaml"] {
+        for name in ["smoke.yaml", "checkout.yaml", "explore.yaml", "personas.yaml"] {
             let plan = load_plan(examples.join(name).to_string_lossy().into_owned()).unwrap();
             assert!(!plan.plan.goals.is_empty(), "{name}");
             assert!(plan.max_model_calls > 0, "{name}");

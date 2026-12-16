@@ -144,7 +144,7 @@ The model never sees secret values, and nothing leaves the machine except calls 
 - **Secrets.** Stored in the OS keychain via the `keyring` crate. Plans reference them by name (`{{TEST_USER_PASSWORD}}`); the agent emits the placeholder and the driver substitutes the value at `page.act` time. Values are masked back to their placeholders in page snapshots, errors, logs, reports and prompts (values shorter than 4 characters are not masked). Videos and traces are the exception: they record the page as it was, typed values included, so they are off unless asked for and the CLI warns when a plan with secrets records a trace. `TESTARENA_SECRET_<NAME>` environment variables override the keychain for CI.
 - **API keys.** Model provider keys can also live in the keychain (`test-arena secret set ANTHROPIC_API_KEY`); environment variables win. They never go in plan files or the run history.
 - **Scope guard.** Each plan has an allow-list of origins: the `base_url` origin plus `allowed_origins`. The core refuses `navigate` actions outside it, and the sidecar (given `allowedOrigins` at launch) answers any other main-frame navigation outside it with HTTP 204 so the browser stays put; both are recorded as `blocked_navigation` findings. Subresources from other origins still load.
-- **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block; the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.
+- **Prompt injection.** Page text is passed to the model as untrusted data in a delimited block (goals and personas come from the plan and sit outside it); the action set is fixed (click, fill, press, select, scroll, wait, navigate within scope, finish), so page content cannot make the agent run code or reach the file system.
 - **Sidecar sandbox.** `page.evaluate` only runs bundled, allow-listed scripts (axe-core, web-vitals); the model cannot send arbitrary JavaScript.
 - **No telemetry** by default; an opt-in, anonymous crash report can be added later and documented.
 - **Supply chain.** `cargo deny` and `npm audit` in CI; pinned Playwright and browser versions; signed release builds from Phase 3.
@@ -206,6 +206,13 @@ after every merge to `main`, the full Linux/macOS/Windows matrix nightly, and on
 **Live progress.** `RunOptions.progress` takes a `ProgressSink` that receives `browser_started`, `goal_started`,
 `step`, `goal_finished` and `browser_finished` events (serde-tagged with `type`). The desktop app forwards them to
 the UI as `run-progress` Tauri events; the CLI prints one line per finished goal to stderr.
+
+**Personas.** A plan's `personas` (built-in ids or custom `{name, description}`, see `crates/testarena-core/src/persona.rs`)
+turn each browser into one *lane* per persona. `run_plan` still spawns one task per browser; each task runs its lanes
+one after another, each with a fresh browser session, its own step budget and its own evidence folder
+(`<engine>-<persona id>`). A lane's `BrowserResult` carries its `persona`; progress events carry the persona id; run
+history matches lanes by browser and persona. The persona reaches the model as a `PERSONA:` line before the goal, outside
+the untrusted `<page>` block, because it comes from the plan. The driver protocol is unchanged.
 
 **Architecture decisions**
 
