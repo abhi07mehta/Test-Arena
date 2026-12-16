@@ -92,6 +92,10 @@ pub struct AgentContext {
     /// Exploration mode: no single task, find and report bugs.
     #[serde(default)]
     pub explore: bool,
+    /// The kind of user to play, from the plan (trusted): how this user
+    /// behaves, in plain English. `None` for a neutral tester.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// Errors the page reported since the last step (console errors, uncaught
     /// exceptions, failed or 4xx/5xx requests). Untrusted page content.
     #[serde(default)]

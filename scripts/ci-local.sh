@@ -97,7 +97,20 @@ stage_e2e() {
   kill "$pid" 2>/dev/null
   # The demo shop is full of bugs, so the run must report failures (exit 1).
   [ "$code" -eq 1 ] || { echo "expected exit code 1, got $code"; cat "$port_log"; return 1; }
-  E2E_BROWSERS="$TEST_ENGINES" python3 demo-app/plans/e2e_check.py "$(ls -d "$out"/runs/*/ | tail -1)" correct-horse
+  E2E_BROWSERS="$TEST_ENGINES" python3 demo-app/plans/e2e_check.py "$(ls -d "$out"/runs/*/ | tail -1)" correct-horse || return 1
+
+  # The same plan played by two personas: one lane per browser and persona.
+  node demo-app/server.mjs >"$port_log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 30); do curl -sf http://localhost:3000/ >/dev/null && break; sleep 1; done
+  TESTARENA_SECRET_DEMO_PASSWORD=correct-horse \
+    "$TARGET_DIR/debug/test-arena" run demo-app/plans/e2e.yaml --out "$out/persona-runs" \
+    --browsers "$TEST_ENGINES" --personas impatient,error-prone
+  code=$?
+  kill "$pid" 2>/dev/null
+  [ "$code" -eq 1 ] || { echo "personas: expected exit code 1, got $code"; cat "$port_log"; return 1; }
+  E2E_BROWSERS="$TEST_ENGINES" E2E_PERSONAS=impatient,error-prone \
+    python3 demo-app/plans/e2e_check.py "$(ls -d "$out"/persona-runs/*/ | tail -1)" correct-horse
 }
 
 stage_deny() {

@@ -62,6 +62,9 @@ impl Changes {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VerdictChange {
     pub engine: Engine,
+    /// Persona id of the lane, when the plan has personas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     pub goal: String,
     pub before: Option<Verdict>,
     pub after: Verdict,
@@ -70,6 +73,8 @@ pub struct VerdictChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindingChange {
     pub engine: Engine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     pub kind: FindingKind,
     pub message: String,
 }
@@ -209,7 +214,11 @@ pub fn compare(previous: &RunReport, previous_run_dir: &str, current: &RunReport
         ..Changes::default()
     };
     for b in &current.browsers {
-        let before = previous.browsers.iter().find(|p| p.engine == b.engine);
+        // Lanes are matched by browser and persona.
+        let persona = b.persona.as_ref().map(|p| p.id.clone());
+        let before = previous.browsers.iter().find(|p| {
+            p.engine == b.engine && p.persona.as_ref().map(|p| &p.id) == persona.as_ref()
+        });
         for g in &b.goals {
             let was = before.and_then(|p| {
                 p.goals
@@ -220,6 +229,7 @@ pub fn compare(previous: &RunReport, previous_run_dir: &str, current: &RunReport
             if was != Some(g.verdict) {
                 changes.verdicts.push(VerdictChange {
                     engine: b.engine,
+                    persona: persona.clone(),
                     goal: g.goal.clone(),
                     before: was,
                     after: g.verdict,
@@ -240,22 +250,40 @@ pub fn compare(previous: &RunReport, previous_run_dir: &str, current: &RunReport
         };
         let (now, then) = (set(b), set(before));
         for (kind, message) in now.iter().filter(|f| !then.contains(f)) {
-            push_unique(&mut changes.new_findings, b.engine, *kind, message);
+            push_unique(
+                &mut changes.new_findings,
+                b.engine,
+                &persona,
+                *kind,
+                message,
+            );
         }
         for (kind, message) in then.iter().filter(|f| !now.contains(f)) {
-            push_unique(&mut changes.gone_findings, b.engine, *kind, message);
+            push_unique(
+                &mut changes.gone_findings,
+                b.engine,
+                &persona,
+                *kind,
+                message,
+            );
         }
     }
     changes
 }
 
-fn push_unique(list: &mut Vec<FindingChange>, engine: Engine, kind: FindingKind, message: &str) {
-    if !list
-        .iter()
-        .any(|f| f.engine == engine && f.kind == kind && f.message == message)
-    {
+fn push_unique(
+    list: &mut Vec<FindingChange>,
+    engine: Engine,
+    persona: &Option<String>,
+    kind: FindingKind,
+    message: &str,
+) {
+    if !list.iter().any(|f| {
+        f.engine == engine && &f.persona == persona && f.kind == kind && f.message == message
+    }) {
         list.push(FindingChange {
             engine,
+            persona: persona.clone(),
             kind,
             message: message.to_string(),
         });
@@ -264,6 +292,10 @@ fn push_unique(list: &mut Vec<FindingChange>, engine: Engine, kind: FindingKind,
 
 /// Plain-text lines describing `changes`, for the CLI.
 pub fn describe(changes: &Changes) -> Vec<String> {
+    let lane = |engine: Engine, persona: &Option<String>| match persona {
+        Some(p) => format!("{engine}-{p}"),
+        None => engine.to_string(),
+    };
     let mut lines = Vec::new();
     for v in &changes.verdicts {
         let before = v
@@ -276,16 +308,24 @@ pub fn describe(changes: &Changes) -> Vec<String> {
         };
         lines.push(format!(
             "{} {mark}: \"{}\" {before} -> {}",
-            v.engine,
+            lane(v.engine, &v.persona),
             v.goal,
             format!("{:?}", v.after).to_uppercase()
         ));
     }
     for f in &changes.new_findings {
-        lines.push(format!("{} new finding: {}", f.engine, f.message));
+        lines.push(format!(
+            "{} new finding: {}",
+            lane(f.engine, &f.persona),
+            f.message
+        ));
     }
     for f in &changes.gone_findings {
-        lines.push(format!("{} gone: {}", f.engine, f.message));
+        lines.push(format!(
+            "{} gone: {}",
+            lane(f.engine, &f.persona),
+            f.message
+        ));
     }
     lines
 }
@@ -325,6 +365,7 @@ mod tests {
             1.0,
             vec![BrowserResult {
                 engine: Engine::Chromium,
+                persona: None,
                 viewport: Viewport::DESKTOP,
                 video: None,
                 trace: None,
@@ -364,6 +405,40 @@ mod tests {
             .unwrap();
         assert_eq!(History::open(&db).unwrap().list(None, 5).unwrap().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same report with its one lane played by `persona`.
+    fn as_persona(mut r: RunReport, persona: &str) -> RunReport {
+        r.browsers[0].persona = crate::Persona::built_in(persona);
+        r
+    }
+
+    #[test]
+    fn persona_lanes_are_compared_with_the_same_persona() {
+        let mut before = report("t1", &[("a", Verdict::Pass, &[])]);
+        let impatient = as_persona(
+            report("t1", &[("a", Verdict::Fail, &["double order"])]),
+            "impatient",
+        );
+        before.browsers.push(impatient.browsers[0].clone());
+        before.browsers[0].persona = crate::Persona::built_in("power-user");
+        // Now: power-user still passes, impatient still fails with the same finding.
+        let mut now = before.clone();
+        now.started_at = "t2".into();
+        assert!(compare(&before, "r1", &now).is_empty());
+        // Swap the lanes' order: still matched by persona, not position.
+        now.browsers.reverse();
+        assert!(compare(&before, "r1", &now).is_empty());
+        // Impatient gets fixed.
+        now.browsers[0].goals[0].verdict = Verdict::Pass;
+        now.browsers[0].goals[0].findings.clear();
+        let c = compare(&before, "r1", &now);
+        assert_eq!(c.verdicts.len(), 1);
+        assert_eq!(c.verdicts[0].persona.as_deref(), Some("impatient"));
+        assert_eq!(c.gone_findings[0].persona.as_deref(), Some("impatient"));
+        let lines = describe(&c);
+        assert_eq!(lines[0], "chromium-impatient fixed: \"a\" FAIL -> PASS");
+        assert_eq!(lines[1], "chromium-impatient gone: double order");
     }
 
     #[test]

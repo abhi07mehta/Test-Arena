@@ -1,5 +1,6 @@
 //! Test plan files (YAML) that live in the user's repository.
 
+use crate::persona::Persona;
 use crate::scope::{origin_of, Scope};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -44,6 +45,10 @@ pub struct Plan {
     /// to explore one after another.
     #[serde(default)]
     pub goals: Vec<String>,
+    /// Kinds of user to play. Every goal runs once per browser and persona;
+    /// empty means one neutral tester per browser.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personas: Vec<Persona>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +198,23 @@ impl Plan {
         Ok(self)
     }
 
+    /// The same plan played by other personas (e.g. from `--personas`);
+    /// an empty list removes them.
+    pub fn with_personas(mut self, personas: Vec<Persona>) -> Result<Self, PlanError> {
+        self.personas = personas;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// The personas each browser runs: `[None]` without personas.
+    pub fn persona_lanes(&self) -> Vec<Option<&Persona>> {
+        if self.personas.is_empty() {
+            vec![None]
+        } else {
+            self.personas.iter().map(Some).collect()
+        }
+    }
+
     /// Origins this plan may visit: `base_url`'s plus `allowed_origins`.
     pub fn scope(&self) -> Scope {
         Scope::new(
@@ -216,6 +238,14 @@ impl Plan {
                 "base_url must start with http:// or https://, got `{}`",
                 self.base_url
             )));
+        }
+        for (i, persona) in self.personas.iter().enumerate() {
+            if self.personas[..i].iter().any(|p| p.id == persona.id) {
+                return Err(PlanError::Invalid(format!(
+                    "persona `{}` is listed more than once",
+                    persona.id
+                )));
+            }
         }
         for (i, engine) in self.browsers.iter().enumerate() {
             if self.browsers[..i].contains(engine) {
@@ -285,7 +315,10 @@ impl Plan {
 
     /// Model calls the plan may make at most: one per step, per browser.
     pub fn max_model_calls(&self) -> u64 {
-        u64::from(self.budget.max_steps) * self.browsers.len() as u64
+        // Each browser runs its personas one after another, each with the full step budget.
+        u64::from(self.budget.max_steps)
+            * self.browsers.len() as u64
+            * self.persona_lanes().len() as u64
     }
 
     /// A rough estimate of the run's model cost before it starts, if every
@@ -383,6 +416,27 @@ mod tests {
         assert!(custom.mobile && custom.width == 360);
         assert!(parse("viewport: watch\n").is_err());
         assert!(parse("viewport: { width: 50, height: 740 }\n").is_err());
+    }
+
+    #[test]
+    fn personas_multiply_the_worst_case_and_must_be_unique() {
+        let base = "name: t\nbase_url: http://localhost/\nbrowsers: [chromium, firefox]\nbudget: { max_steps: 10 }\ngoals: [x]\n";
+        let plain = Plan::from_yaml(base).unwrap();
+        assert_eq!(plain.max_model_calls(), 20);
+        assert_eq!(plain.persona_lanes(), vec![None]);
+        let with = Plan::from_yaml(&format!(
+            "{base}personas: [impatient, power-user, error-prone]\n"
+        ))
+        .unwrap();
+        assert_eq!(with.max_model_calls(), 60);
+        assert_eq!(with.persona_lanes().len(), 3);
+        let err =
+            Plan::from_yaml(&format!("{base}personas: [impatient, impatient]\n")).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("`impatient` is listed more than once"),
+            "{err}"
+        );
     }
 
     #[test]

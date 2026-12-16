@@ -27,17 +27,21 @@ planned = [e.strip() for e in planned.split("[", 1)[1].split("]", 1)[0].split(",
 if os.environ.get("E2E_BROWSERS"):
     planned = [e.strip() for e in os.environ["E2E_BROWSERS"].split(",")]
 secret = sys.argv[2] if len(sys.argv) > 2 else None
+# Set when the run added `--personas`: every browser then runs one lane per persona.
+personas = [p.strip() for p in os.environ.get("E2E_PERSONAS", "").split(",") if p.strip()]
 
 for browser in report["browsers"]:
     engine = browser["engine"]
+    persona = (browser.get("persona") or {}).get("id")
+    lane = f"{engine}-{persona}" if persona else engine
     goals = browser["goals"]
-    expect(browser["error"] is None, f"{engine}: run error {browser['error']}")
+    expect(browser["error"] is None, f"{lane}: run error {browser['error']}")
     expect([g["verdict"] for g in goals] == expected_verdicts,
-           f"{engine}: verdicts {[g['verdict'] for g in goals]}")
+           f"{lane}: verdicts {[g['verdict'] for g in goals]}")
     kinds = {f["kind"] for g in goals for f in g["findings"]}
-    expect("bug" in kinds, f"{engine}: reported bug missing")
-    expect("page_error" in kinds, f"{engine}: water bottle page error not detected")
-    expect("blocked_navigation" in kinds, f"{engine}: blog link not blocked")
+    expect("bug" in kinds, f"{lane}: reported bug missing")
+    expect("page_error" in kinds, f"{lane}: water bottle page error not detected")
+    expect("blocked_navigation" in kinds, f"{lane}: blog link not blocked")
     order_steps = goals[4]["steps"]
     order_click = next(s for s in order_steps if s["decision"].get("action", {}).get("element") == "#place-order")
     if engine == "firefox":
@@ -45,20 +49,24 @@ for browser in report["browsers"]:
         expect(not order_click["ok"], "firefox: place order should fail (button disabled)")
         expect("http_error" not in kinds, "firefox: no checkout request expected")
     else:
-        expect(order_click["ok"], f"{engine}: place order click failed: {order_click['error']}")
-        expect("http_error" in kinds, f"{engine}: checkout 500 not detected")
+        expect(order_click["ok"], f"{lane}: place order click failed: {order_click['error']}")
+        expect("http_error" in kinds, f"{lane}: checkout 500 not detected")
     signed_in = goals[0]["steps"][-1]["url"]
-    expect(signed_in.endswith("/account"), f"{engine}: sign-in ended on {signed_in}")
+    expect(signed_in.endswith("/account"), f"{lane}: sign-in ended on {signed_in}")
     # Screenshots are best effort (a busy runner can time one out), but nearly
     # every step must have one, and every recorded path must exist.
     steps = [s for g in goals for s in g["steps"]]
     shots = [s["screenshot"] for s in steps if s.get("screenshot")]
-    expect(len(shots) >= 0.9 * len(steps), f"{engine}: only {len(shots)} screenshots for {len(steps)} steps")
+    expect(len(shots) >= 0.9 * len(steps), f"{lane}: only {len(shots)} screenshots for {len(steps)} steps")
     for shot in shots:
-        expect((run / shot).is_file(), f"{engine}: screenshot {shot} listed but missing")
+        expect((run / shot).is_file(), f"{lane}: screenshot {shot} listed but missing")
+        expect(shot.startswith(lane + "/"), f"{lane}: screenshot {shot} is outside the lane's folder")
 
-engines = [b["engine"] for b in report["browsers"]]
-expect(engines == planned, f"browsers {engines}, plan has {planned}")
+lanes = [(b["engine"], (b.get("persona") or {}).get("id")) for b in report["browsers"]]
+wanted = [(e, p) for e in planned for p in (personas or [None])]
+expect(lanes == wanted, f"lanes {lanes}, expected {wanted}")
+if personas:
+    expect('<h2 id="personas">Personas</h2>' in html, "report.html has no Personas section")
 expect((run.parent / "history.db").is_file(), "run history database missing next to the run folders")
 expect(not report["passed"], "run should not pass")
 expect("<script" not in html, "report.html contains a script")
@@ -71,4 +79,4 @@ if problems:
     for p in problems:
         print(" -", p)
     sys.exit(1)
-print(f"e2e check passed: {len(report['browsers'])} browser(s), {sum(len(g['steps']) for b in report['browsers'] for g in b['goals'])} steps")
+print(f"e2e check passed: {len(report['browsers'])} lane(s), {sum(len(g['steps']) for b in report['browsers'] for g in b['goals'])} steps")

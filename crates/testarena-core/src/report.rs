@@ -206,6 +206,7 @@ mod tests {
     fn accessibility_problems_get_their_own_section() {
         let a11y = |engine| BrowserResult {
             engine,
+            persona: None,
             viewport: testarena_driver::Viewport::DESKTOP,
             video: None,
             trace: None,
@@ -322,6 +323,7 @@ mod tests {
         let browsers = vec![
             BrowserResult {
                 engine: Engine::Chromium,
+                persona: None,
                 viewport: testarena_driver::Viewport::DESKTOP,
                 video: None,
                 trace: None,
@@ -352,6 +354,7 @@ mod tests {
             },
             BrowserResult {
                 engine: Engine::Firefox,
+                persona: None,
                 viewport: testarena_driver::Viewport::DESKTOP,
                 video: None,
                 trace: None,

@@ -37,6 +37,11 @@ and try the controls and forms a real user would, with realistic and edge-case i
 Report every bug you find, then continue. Finish (verdict pass) once you have covered the
 site; the verdict is decided by the bugs reported, so do not finish just to report one.
 
+When a PERSONA is given, you are that kind of user: let it decide how you look for things,
+how fast you act and what mistakes you make, while still working towards the GOAL. Verdicts
+stay about the app: fail means the app misbehaved for this user, not that the user struggled
+by choice. Report problems this user would hit that others might not.
+
 Rules:
 - Refer to elements by the ref shown in the snapshot, e.g. "e5" for a line ending in [ref=e5].
   Refs change after every step, so only use refs from the current snapshot.
@@ -57,8 +62,12 @@ pub fn user_prompt(ctx: &AgentContext) -> String {
         format!("\n\nERRORS SINCE LAST STEP:\n- {}", ctx.events.join("\n- "))
     };
     let mode = if ctx.explore { "MODE: explore\n" } else { "" };
+    let persona = match &ctx.persona {
+        Some(p) => format!("PERSONA: {}\n", p.replace('\n', " ")),
+        None => String::new(),
+    };
     format!(
-        "{mode}GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}{events}\n</page>\n\nReply with one JSON object.",
+        "{mode}{persona}GOAL: {goal}\nURL: {url}\n\nSTEPS SO FAR:\n{history}\n\n<page>\n{snapshot}{events}\n</page>\n\nReply with one JSON object.",
         goal = ctx.goal,
         url = ctx.url,
         snapshot = ctx.snapshot,
@@ -163,6 +172,25 @@ mod tests {
     }
 
     #[test]
+    fn the_persona_comes_before_the_goal_and_outside_the_page() {
+        let ctx = AgentContext {
+            goal: "Pay".into(),
+            persona: Some("Impatient user: you are in a hurry.\nYou click twice.".into()),
+            snapshot: "- button \"Pay\"".into(),
+            ..Default::default()
+        };
+        let p = user_prompt(&ctx);
+        assert!(
+            p.starts_with(
+                "PERSONA: Impatient user: you are in a hurry. You click twice.\nGOAL: Pay\n"
+            ),
+            "{p}"
+        );
+        assert!(!user_prompt(&AgentContext::default()).contains("PERSONA"));
+        assert!(SYSTEM_PROMPT.contains("When a PERSONA is given"));
+    }
+
+    #[test]
     fn rejects_reply_without_json() {
         assert!(parse_decision("I think we should click the button").is_err());
     }
@@ -201,6 +229,7 @@ mod tests {
             history: vec![],
             events: vec![],
             explore: false,
+            persona: None,
         };
         let p = user_prompt(&ctx);
         assert!(p.contains("GOAL: Sign up"));

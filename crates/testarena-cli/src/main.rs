@@ -52,7 +52,12 @@ enum Command {
         /// Browser whose steps to export; by default the first that passed.
         #[arg(long)]
         browser: Option<testarena_driver::Engine>,
-        /// Where to write the test; by default `<run folder>/<browser>.spec.ts`.
+        /// With personas: the persona id whose steps to export; by default the
+        /// first lane that passed.
+        #[arg(long)]
+        persona: Option<String>,
+        /// Where to write the test; by default `<run folder>/<lane>.spec.ts`,
+        /// e.g. `chromium.spec.ts` or `chromium-impatient.spec.ts`.
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
@@ -93,6 +98,11 @@ struct RunArgs {
     /// Run in these browsers instead of the plan's, e.g. `--browsers chromium,webkit`.
     #[arg(long, value_delimiter = ',')]
     browsers: Option<Vec<Engine>>,
+    /// Play these built-in personas instead of the plan's, e.g.
+    /// `--personas first-time-visitor,impatient` (also: error-prone,
+    /// power-user). Every goal runs once per browser and persona.
+    #[arg(long, value_delimiter = ',', value_parser = parse_persona)]
+    personas: Option<Vec<testarena_core::Persona>>,
     /// Model to use instead of the plan's `model`, e.g. `ollama/qwen3:8b`.
     #[arg(long)]
     model: Option<String>,
@@ -136,8 +146,12 @@ async fn main() -> Result<()> {
         Command::Init { path } => init(&path),
         Command::Validate { plan } => {
             let plan = Plan::load(&plan).with_context(|| format!("loading {}", plan.display()))?;
+            let personas = match plan.personas.len() {
+                0 => String::new(),
+                n => format!(" × {n} persona(s)"),
+            };
             println!(
-                "ok: \"{}\" — {} goal(s) in {} browser(s)",
+                "ok: \"{}\" — {} goal(s) in {} browser(s){personas}",
                 plan.name,
                 plan.goals.len(),
                 plan.browsers.len()
@@ -145,7 +159,12 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Run(args) => run(args).await,
-        Command::Export { run, browser, out } => export(&run, browser, out),
+        Command::Export {
+            run,
+            browser,
+            persona,
+            out,
+        } => export(&run, browser, persona.as_deref(), out),
         Command::History { plan, out, limit } => list_history(plan.as_deref(), &out, limit),
         Command::Secret { command } => secret(command),
         Command::Doctor => doctor(),
@@ -155,6 +174,7 @@ async fn main() -> Result<()> {
 fn export(
     run: &Path,
     browser: Option<testarena_driver::Engine>,
+    persona: Option<&str>,
     out: Option<PathBuf>,
 ) -> Result<()> {
     let (dir, report_path) = if run.is_dir() {
@@ -167,20 +187,10 @@ fn export(
     };
     let report = RunReport::read(&report_path)
         .with_context(|| format!("reading {}", report_path.display()))?;
-    let engine = match browser {
-        Some(e) => e,
-        None => report
-            .browsers
-            .iter()
-            .find(|b| b.passed())
-            .map(|b| b.engine)
-            .context(
-                "no browser passed every goal in this run; only passing runs can be exported",
-            )?,
-    };
+    let lane = pick_lane(&report, browser, persona)?;
     let test =
-        testarena_core::export::playwright_test(&report, engine).map_err(anyhow::Error::msg)?;
-    let out = out.unwrap_or_else(|| dir.join(format!("{engine}.spec.ts")));
+        testarena_core::export::playwright_test(&report, &lane).map_err(anyhow::Error::msg)?;
+    let out = out.unwrap_or_else(|| dir.join(format!("{lane}.spec.ts")));
     std::fs::write(&out, &test.code).with_context(|| format!("writing {}", out.display()))?;
     println!("wrote {}", out.display());
     if !test.env.is_empty() {
@@ -255,6 +265,40 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn parse_persona(id: &str) -> Result<testarena_core::Persona, String> {
+    testarena_core::Persona::built_in(id).ok_or_else(|| {
+        format!(
+            "unknown persona `{id}`; built-in personas are {} (custom ones go in the plan file)",
+            testarena_core::Persona::built_in_ids().join(", ")
+        )
+    })
+}
+
+/// The lane to export: those matching `--browser` and `--persona`, the first
+/// that passed if any did, else the first match (whose error explains why).
+fn pick_lane(
+    report: &RunReport,
+    browser: Option<testarena_driver::Engine>,
+    persona: Option<&str>,
+) -> Result<String> {
+    let matching: Vec<&BrowserResult> = report
+        .browsers
+        .iter()
+        .filter(|b| browser.is_none_or(|e| b.engine == e))
+        .filter(|b| persona.is_none_or(|p| b.persona.as_ref().is_some_and(|bp| bp.id == p)))
+        .collect();
+    if let Some(b) = matching.iter().find(|b| b.passed()) {
+        return Ok(b.lane_id());
+    }
+    match (matching.first(), browser.is_some() || persona.is_some()) {
+        (Some(b), true) => Ok(b.lane_id()),
+        (None, true) => anyhow::bail!("the run has no results for that browser and persona"),
+        _ => anyhow::bail!(
+            "no browser passed every goal in this run; only passing runs can be exported"
+        ),
+    }
+}
+
 /// Prints one line per finished goal to stderr while a run is going, so long
 /// runs show signs of life; the summary table on stdout comes at the end.
 fn progress_printer(goals: usize) -> ProgressSink {
@@ -266,21 +310,29 @@ fn progress_printer(goals: usize) -> ProgressSink {
 }
 
 fn progress_line(event: &Progress, goals: usize) -> Option<String> {
+    // `chromium`, or `chromium-impatient` with personas.
+    let lane = |engine: &Engine, persona: &Option<String>| match persona {
+        Some(p) => format!("{engine}-{p}"),
+        None => engine.to_string(),
+    };
     match event {
         Progress::GoalFinished {
             engine,
+            persona,
             goal_index,
             verdict,
             reason,
         } => Some(format!(
-            "  {engine:<8} goal {}/{goals} {}: {reason}",
+            "  {:<8} goal {}/{goals} {}: {reason}",
+            lane(engine, persona),
             goal_index + 1,
             format!("{verdict:?}").to_uppercase()
         )),
         Progress::BrowserFinished {
             engine,
+            persona,
             error: Some(e),
-        } => Some(format!("  {engine:<8} error: {e}")),
+        } => Some(format!("  {:<8} error: {e}", lane(engine, persona))),
         _ => None,
     }
 }
@@ -291,6 +343,7 @@ async fn run(args: RunArgs) -> Result<()> {
         headed,
         viewport,
         browsers,
+        personas,
         model: model_override,
         out,
         driver: script,
@@ -304,6 +357,9 @@ async fn run(args: RunArgs) -> Result<()> {
         Plan::load(plan_path).with_context(|| format!("loading {}", plan_path.display()))?;
     if let Some(browsers) = browsers {
         plan = plan.with_browsers(browsers)?;
+    }
+    if let Some(personas) = personas {
+        plan = plan.with_personas(personas)?;
     }
     let spec = model_override.or(plan.model.as_deref()).context(
         "the plan has no `model`; add one (e.g. `model: anthropic/claude-sonnet-5-5` or `model: ollama/qwen3:8b`) or pass --model",
@@ -348,6 +404,13 @@ async fn run(args: RunArgs) -> Result<()> {
         engines.join(", "),
         viewport.unwrap_or(plan.viewport)
     );
+    if !plan.personas.is_empty() {
+        let names: Vec<&str> = plan.personas.iter().map(|p| p.name.as_str()).collect();
+        println!(
+            "Personas: {} (each browser runs them one after another)",
+            names.join(", ")
+        );
+    }
     if let Some(line) = estimate_line(&plan, plan.price_for(model_name)) {
         println!("{line}");
     }
@@ -404,10 +467,16 @@ async fn run(args: RunArgs) -> Result<()> {
     let results = report.browsers;
 
     let failed = results.iter().filter(|r| !r.passed()).count();
+    // With personas each browser runs several lanes.
+    let what = if plan.personas.is_empty() {
+        "browser(s)"
+    } else {
+        "browser/persona lane(s)"
+    };
     if failed > 0 {
-        bail!("{failed} of {} browser(s) did not pass", results.len());
+        bail!("{failed} of {} {what} did not pass", results.len());
     }
-    println!("all goals passed in {} browser(s)", results.len());
+    println!("all goals passed in {} {what}", results.len());
     Ok(())
 }
 
@@ -456,12 +525,15 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
         .map(|g| short(g).chars().count())
         .max()
         .unwrap_or(0)
-        .max("Goal".len());
+        .max("Steps".len());
 
+    // One column per lane: `chromium`, or `chromium-impatient` with personas.
+    let lanes: Vec<String> = results.iter().map(|r| r.lane_id()).collect();
+    let col = lanes.iter().map(|l| l.len()).max().unwrap_or(0).max(9);
     let mut out = String::new();
     let _ = write!(out, "\n{:<goal_width$}", "Goal");
-    for r in results {
-        let _ = write!(out, "  {:<9}", r.engine);
+    for lane in &lanes {
+        let _ = write!(out, "  {lane:<col$}");
     }
     out.push('\n');
     for (i, goal) in plan.goals.iter().enumerate() {
@@ -471,20 +543,20 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
                 Some(g) => verdict_label(g.verdict),
                 None => "ERROR",
             };
-            let _ = write!(out, "  {cell:<9}");
+            let _ = write!(out, "  {cell:<col$}");
         }
         out.push('\n');
     }
     let _ = write!(out, "{:<goal_width$}", "Steps");
     for r in results {
-        let _ = write!(out, "  {:<9}", r.steps());
+        let _ = write!(out, "  {:<col$}", r.steps());
     }
     out.push('\n');
 
     let mut details = String::new();
-    for r in results {
+    for (r, lane) in results.iter().zip(&lanes) {
         if let Some(e) = &r.error {
-            let _ = writeln!(details, "  {} error: {e}", r.engine);
+            let _ = writeln!(details, "  {lane} error: {e}");
         }
         let (a11y, findings): (Vec<_>, Vec<_>) = r
             .goals
@@ -494,8 +566,7 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
         if !a11y.is_empty() {
             let _ = writeln!(
                 details,
-                "  {} accessibility: {} problem(s), listed in the report",
-                r.engine,
+                "  {lane} accessibility: {} problem(s), listed in the report",
                 a11y.len()
             );
         }
@@ -504,7 +575,7 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
                 .severity
                 .map(|s| format!(" ({s:?})").to_lowercase())
                 .unwrap_or_default();
-            let _ = writeln!(details, "  {} finding{severity}: {}", r.engine, f.message);
+            let _ = writeln!(details, "  {lane} finding{severity}: {}", f.message);
         }
         for g in r
             .goals
@@ -513,8 +584,7 @@ fn summary(plan: &Plan, results: &[BrowserResult]) -> String {
         {
             let _ = writeln!(
                 details,
-                "  {} {} \"{}\": {}",
-                r.engine,
+                "  {lane} {} \"{}\": {}",
                 verdict_label(g.verdict),
                 g.goal,
                 g.reason
@@ -556,6 +626,7 @@ mod tests {
     fn progress_lines_for_finished_goals_and_errors() {
         let done = Progress::GoalFinished {
             engine: Engine::Firefox,
+            persona: None,
             goal_index: 1,
             verdict: Verdict::Fail,
             reason: "wrong total".into(),
@@ -566,6 +637,7 @@ mod tests {
         );
         let crashed = Progress::BrowserFinished {
             engine: Engine::Webkit,
+            persona: None,
             error: Some("could not launch".into()),
         };
         assert_eq!(
@@ -574,9 +646,62 @@ mod tests {
         );
         let ok = Progress::BrowserFinished {
             engine: Engine::Webkit,
+            persona: None,
             error: None,
         };
         assert!(progress_line(&ok, 3).is_none());
+        let persona = Progress::GoalFinished {
+            engine: Engine::Chromium,
+            persona: Some("impatient".into()),
+            goal_index: 0,
+            verdict: Verdict::Pass,
+            reason: "ok".into(),
+        };
+        assert_eq!(
+            progress_line(&persona, 3).unwrap(),
+            "  chromium-impatient goal 1/3 PASS: ok"
+        );
+    }
+
+    fn lane(engine: Engine, persona: &str, verdict: Verdict) -> BrowserResult {
+        BrowserResult {
+            engine,
+            persona: testarena_core::Persona::built_in(persona),
+            viewport: Viewport::DESKTOP,
+            video: None,
+            trace: None,
+            goals: vec![GoalResult::not_run("Pay", verdict, "r")],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn persona_lanes_get_their_own_columns_and_export_choice() {
+        let plan = Plan::from_yaml(
+            "name: t\nbase_url: http://x/\ngoals: [Pay]\npersonas: [impatient, power-user]",
+        )
+        .unwrap();
+        let results = vec![
+            lane(Engine::Chromium, "impatient", Verdict::Fail),
+            lane(Engine::Chromium, "power-user", Verdict::Pass),
+        ];
+        let s = summary(&plan, &results);
+        assert!(
+            s.contains("Goal   chromium-impatient   chromium-power-user\nPay    FAIL                 PASS\nSteps  0                    0\n"),
+            "{s}"
+        );
+        assert!(s.contains("chromium-impatient FAIL \"Pay\": r"), "{s}");
+
+        let report = RunReport::new(&plan, "m", "t".into(), 1.0, results);
+        assert_eq!(
+            pick_lane(&report, None, None).unwrap(),
+            "chromium-power-user"
+        );
+        assert_eq!(
+            pick_lane(&report, None, Some("impatient")).unwrap(),
+            "chromium-impatient"
+        );
+        assert!(pick_lane(&report, Some(Engine::Firefox), None).is_err());
     }
 
     #[test]
@@ -588,6 +713,7 @@ mod tests {
         let results = vec![
             BrowserResult {
                 engine: Engine::Chromium,
+                persona: None,
                 viewport: Viewport::DESKTOP,
                 video: None,
                 trace: None,
@@ -607,6 +733,7 @@ mod tests {
             },
             BrowserResult {
                 engine: Engine::Firefox,
+                persona: None,
                 viewport: Viewport::DESKTOP,
                 video: None,
                 trace: None,
@@ -636,6 +763,7 @@ mod tests {
         let plan = Plan::from_yaml("name: t\nbase_url: http://x/\ngoals: [a]").unwrap();
         let results = vec![BrowserResult {
             engine: Engine::Chromium,
+            persona: None,
             viewport: Viewport::DESKTOP,
             video: None,
             trace: None,
