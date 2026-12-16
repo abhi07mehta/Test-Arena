@@ -50,7 +50,19 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 - [x] Design system and spec (`docs/DESIGN.md`)
 - [x] Desktop app redesign: app shell, live progress, run history, evidence viewer
 - [x] HTML report redesign on the same design system
-- [ ] Skill-driven audit (security, accessibility, performance, code review) and fixes
+- [x] Skill-driven audit (security, accessibility, performance, code review) and fixes
+
+## Phase 4: Persona-based testing
+
+Owner request (2026-12-16): run the same goals as different kinds of users. A plan lists `personas` (built-in ids or
+custom `{name, description}`); every goal runs once per browser × persona, each pair in its own browser session, and
+the report compares them.
+
+- [ ] Core: `personas` in plans, persona in the agent prompt, a lane per browser × persona, JSON/HTML report, history,
+      cost estimate, CLI output, docs
+- [ ] Desktop app: persona lanes in live runs and results, persona picker in run options
+- [ ] Keyboard-only persona (needs the driver to report focus and the agent to be limited to keys)
+- [ ] Persona-level summary in the report (which personas struggle where) and stability across repeated runs
 
 ## Questions for the owner
 
@@ -95,3 +107,4 @@ release workflows that scale, and a local CI gate to save GitHub Actions minutes
 | 2026-12-15 | Hardened releases and distribution | [#19](https://github.com/abhi07mehta/Test-Arena/pull/19) |
 | 2026-12-15 | Design system and desktop app redesign | [#27](https://github.com/abhi07mehta/Test-Arena/pull/27) |
 | 2026-12-15 | HTML report redesign | [#28](https://github.com/abhi07mehta/Test-Arena/pull/28) |
+| 2026-12-16 | Skill-driven audit and fixes | [#29](https://github.com/abhi07mehta/Test-Arena/pull/29) |
