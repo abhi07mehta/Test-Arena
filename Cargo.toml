@@ -26,7 +26,7 @@ clap = { version = "4", features = ["derive"] }
 # OS keychain: macOS Keychain, Windows Credential Manager, Secret Service on Linux
 # (pure-Rust zbus, so no system libdbus is needed to build).
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
-rpassword = "7"
+rpassword = "8"
 # Run history. `bundled` compiles SQLite in, so no system library is needed.
 rusqlite = { version = "0.44", features = ["bundled"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
